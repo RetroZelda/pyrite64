@@ -41,6 +41,7 @@
 
 #include "scene/components/code.h"
 #include "lib/animController.h"
+#include "debug/perfLog.h"
 
 namespace
 {
@@ -79,9 +80,6 @@ namespace
       compDef.onColl(obj, dataPtr, event);
     }
   }
-#if RSPQ_PROFILE
-  uint32_t frameCount = 0;
-#endif
 }
 
 P64::Scene::Scene(uint16_t sceneId, Scene** ref)
@@ -175,6 +173,8 @@ P64::Scene::~Scene()
 
 void P64::Scene::update(float deltaTime)
 {
+  using namespace Debug;
+  PerfLog::frameBoundary(*this);
   accumulator_ticks += TICKS_FROM_US((uint32_t)(deltaTime * 1000000.0f));
   
   joypad_poll();
@@ -185,22 +185,27 @@ void P64::Scene::update(float deltaTime)
   ticksGlobalDraw = 0;
   AudioManager::ticksUpdate = 0;
 
-  AudioManager::update();
+  { PerfLog::Scope ps{PerfLog::U_AUDIO}; AudioManager::update(); }
 
   lighting.reset();
 
   camMain = cameras.empty() ? nullptr : cameras[0];
   //debugf("cam %p: %d | %f\n", camMain, cameras.size(), (double)camMain->pos.z);
 
+  { PerfLog::Scope ps{PerfLog::U_READY};
   runPendingComponentReady();
   Events::Internal::onFrameReady(); // Fork: event graph, prefab::Spawned after the instances' onReady
-  
+  }
+
   ticksGlobalUpdate = get_user_ticks();
-  GlobalScript::callHooks(GlobalScript::HookType::SCENE_UPDATE);
+  { PerfLog::Scope ps{PerfLog::U_GLOBAL}; GlobalScript::callHooks(GlobalScript::HookType::SCENE_UPDATE); }
+  { PerfLog::Scope ps{PerfLog::U_EMIT};
   AnimController::update(deltaTime);
   EmitterManager::update(deltaTime);
+  }
   ticksGlobalUpdate = get_user_ticks() - ticksGlobalUpdate;
 
+  uint64_t perfT = get_ticks();
   for(auto data : objectsToAdd) {
     auto *objPtr = (uint8_t*)data.prefabData;
     for(uint16_t i = 0; i < data.count; ++i) {
@@ -243,9 +248,11 @@ void P64::Scene::update(float deltaTime)
 
   runPendingComponentInit();
   objectsToAdd.clear();
+  PerfLog::add(PerfLog::U_SPAWN, get_ticks() - perfT);
 
   // transition active/inactive state of objects
   //auto t = get_ticks();
+  perfT = get_ticks();
   if(needsObjStateUpdate)
   {
     for(const auto obj : objects) {
@@ -253,11 +260,14 @@ void P64::Scene::update(float deltaTime)
     }
     needsObjStateUpdate = false;
   }
+  PerfLog::add(PerfLog::U_STATE, get_ticks() - perfT);
   //t = get_ticks() - t;
   //debugf("State Change Time: %llu us\n", TICKS_TO_US(t));
 
+  { PerfLog::Scope ps{PerfLog::U_EVENTS};
   runPendingEvents();
   Events::Internal::drain(Events::Internal::DrainPoint::FrameStart); // Fork: event bus, drain 1
+  }
 
   // ======== Run the Physics and fixed Update Callbacks in a fixed Deltatime Loop ======== //
   uint16_t physicsTickRate = conf.physicsTickRate > 0 ? conf.physicsTickRate : 50;
@@ -274,6 +284,8 @@ void P64::Scene::update(float deltaTime)
   ticksScripts.clear();
   while (accumulator_ticks >= fixedDeltaTimeTicks)
   {
+    PerfLog::count(PerfLog::N_FIXED_STEPS);
+    perfT = get_ticks();
     for(auto obj : objects)
     {
       if(!obj->isEnabled()) continue;
@@ -284,6 +296,7 @@ void P64::Scene::update(float deltaTime)
         if(!compDef.fixedUpdate) continue;
 
         char* dataPtr = (char*)obj + compRefs[i].offset;
+        if(!PerfLog::compTimers) { compDef.fixedUpdate(*obj, dataPtr, fixedDeltaTime); continue; }
         const uint64_t fixedStart = get_ticks();
         compDef.fixedUpdate(*obj, dataPtr, fixedDeltaTime);
         const uint64_t fixedTicks = get_ticks() - fixedStart;
@@ -295,22 +308,29 @@ void P64::Scene::update(float deltaTime)
       }
     }
 
-    Coll::collisionSceneGetInstance()->step();
+    PerfLog::add(PerfLog::U_FIXED, get_ticks() - perfT);
+    { PerfLog::Scope ps{PerfLog::U_COLL}; Coll::collisionSceneGetInstance()->step(); }
+    PerfLog::collisionStep(*this);
     accumulator_ticks -= fixedDeltaTimeTicks;
   }
+  { PerfLog::Scope ps{PerfLog::U_EVENTS};
   Events::Internal::drain(Events::Internal::DrainPoint::AfterPhysics); // Fork: event bus, drain 2
+  }
 
   // Extrapolate rigid body transforms for visual smoothness
   if(conf.interpolatePhysicsTransforms){
+    PerfLog::Scope ps{PerfLog::U_INTERP};
     float remainderSec = static_cast<float>(accumulator_ticks) / static_cast<float>(TICKS_FROM_US(SEC_TO_USEC));
     applyRigidBodyRenderInterpolation(remainderSec);
   }
 
   uint64_t componentTicksStart, componentTicksEnd;
   ticksActorUpdate = get_ticks();
+  uint32_t perfEnabled = 0;
   for(auto obj : objects)
   {
     if(!obj->isEnabled() || obj->isPendingRemove()) continue;
+    ++perfEnabled;
 
     auto compRefs = obj->getCompRefs();
 
@@ -320,6 +340,7 @@ void P64::Scene::update(float deltaTime)
 
       char* dataPtr = (char*)obj + compRefs[i].offset;
 
+      if(!PerfLog::compTimers) { compDef.update(*obj, dataPtr, deltaTime); continue; }
       componentTicksStart = get_ticks();
       compDef.update(*obj, dataPtr, deltaTime);
       componentTicksEnd = get_ticks();
@@ -339,13 +360,20 @@ void P64::Scene::update(float deltaTime)
     }
   }
 
+  PerfLog::add(PerfLog::U_OBJ, get_ticks() - ticksActorUpdate);
+  PerfLog::count(PerfLog::N_ENABLED, perfEnabled);
+  { PerfLog::Scope ps{PerfLog::U_CAM};
   for(auto &cam : cameras) {
     cam->update(deltaTime);
   }
+  }
 
   ticksActorUpdate = get_ticks() - ticksActorUpdate;
+  { PerfLog::Scope ps{PerfLog::U_EVENTS};
   Events::Internal::drain(Events::Internal::DrainPoint::AfterUpdate); // Fork: event bus, drain 3
+  }
 
+  perfT = get_ticks();
   for(auto &obj : pendingObjDelete)
   {
     if(obj->id < idLookup.size()) {
@@ -361,14 +389,17 @@ void P64::Scene::update(float deltaTime)
     free(obj);
   }
   pendingObjDelete.clear();
+  PerfLog::add(PerfLog::U_DELETE, get_ticks() - perfT);
 
-  AudioManager::update();
+  { PerfLog::Scope ps{PerfLog::U_AUDIO}; AudioManager::update(); }
   VI::SwapChain::nextFrame();
 }
 
 void P64::Scene::draw([[maybe_unused]] float deltaTime)
 {
+  using namespace Debug;
   ticksDraw = get_ticks();
+  uint64_t perfT = ticksDraw;
 
   GlobalScript::callHooks(GlobalScript::HookType::SCENE_PRE_DRAW);
   renderPipeline->beginFrame();
@@ -389,6 +420,8 @@ void P64::Scene::draw([[maybe_unused]] float deltaTime)
     renderPipeline->beginCamera(*cam);
 
     GlobalScript::callHooks(GlobalScript::HookType::SCENE_PRE_DRAW_3D);
+    PerfLog::add(PerfLog::D_PRE, get_ticks() - perfT);
+    perfT = get_ticks();
 
     //debugf("Drawing objects:\n");
     for(auto obj : objects)
@@ -397,15 +430,23 @@ void P64::Scene::draw([[maybe_unused]] float deltaTime)
       if(!obj->isEnabled())continue;
       if(!(obj->visMask & cam->visMask))continue;
       auto compRefs = obj->getCompRefs();
+      bool perfDrew = false;
 
       for (uint32_t i=0; i<obj->compCount; ++i)
       {
-        if(obj->flags & (ObjectFlags::IS_CULLED | ObjectFlags::HIDDEN))break;
+        if(obj->flags & (ObjectFlags::IS_CULLED | ObjectFlags::HIDDEN)) {
+          PerfLog::count((obj->flags & ObjectFlags::HIDDEN) ? PerfLog::N_HIDDEN : PerfLog::N_CULLED);
+          break;
+        }
         const auto &compDef = COMP_TABLE[compRefs[i].type];
+        // perf experiment: leave out every draw of the component types in the mask
+        if((PerfLog::skipDrawMask >> compRefs[i].type) & 1) continue;
         if(compDef.draw)
         {
           char* dataPtr = (char*)obj + compRefs[i].offset;
+          if(PerfLog::active) { PerfLog::drawCalls[compRefs[i].type & 31] += 1; perfDrew = true; }
 
+          if(!PerfLog::compTimers) { compDef.draw(*obj, dataPtr, deltaTime); continue; }
           componentTicksStart = get_ticks();
           compDef.draw(*obj, dataPtr, deltaTime);
           componentTicksEnd = get_ticks();
@@ -427,14 +468,20 @@ void P64::Scene::draw([[maybe_unused]] float deltaTime)
       // culling resets directly after a draw, otherwise objects can get stuck culled.
       // this is also needed to handle multiple cameras correctly.
       obj->setFlag(ObjectFlags::IS_CULLED, false);
+      if(perfDrew) PerfLog::count(PerfLog::N_DRAW_OBJS);
     }
+    PerfLog::add(PerfLog::D_OBJ, get_ticks() - perfT);
 
     auto t = get_user_ticks();
+    { PerfLog::Scope ps{PerfLog::D_POST3D};
     GlobalScript::callHooks(GlobalScript::HookType::SCENE_POST_DRAW_3D);
+    }
     ticksGlobalDraw += get_user_ticks() - t;
 
     t3d_matrix_pop(1);
+    { PerfLog::Scope ps{PerfLog::D_LAYERS};
     renderPipeline->endCamera(*cam);
+    }
     if(cam->onDrawEnd) {
       t = get_user_ticks();
       cam->onDrawEnd(*cam);
@@ -443,28 +490,26 @@ void P64::Scene::draw([[maybe_unused]] float deltaTime)
     rdpq_mode_pop();
 
     cam->detach();
+    perfT = get_ticks();
   }
 
   auto t = get_user_ticks();
+  { PerfLog::Scope ps{PerfLog::D_2D};
   DrawLayer::use2D();
-    GlobalScript::callHooks(GlobalScript::HookType::SCENE_DRAW_2D);
+    if(!PerfLog::skip2D) GlobalScript::callHooks(GlobalScript::HookType::SCENE_DRAW_2D);
   DrawLayer::useDefault();
+  }
   ticksGlobalDraw += get_user_ticks() - t;
 
+  { PerfLog::Scope ps{PerfLog::D_END};
   renderPipeline->endFrame();
 
   restoreInterpolatedTransforms();
+  }
 
   ticksDraw = get_ticks() - ticksDraw;
 
-#if RSPQ_PROFILE
-  rspq_profile_next_frame();
-  if(++frameCount == 30) {
-    rspq_profile_dump();
-    rspq_profile_reset();
-    frameCount = 0;
-  }
-#endif
+  // perf/n1-eval: the RSP profiler is read per measurement window by Debug::PerfLog
 }
 
 void P64::Scene::runPendingEvents()

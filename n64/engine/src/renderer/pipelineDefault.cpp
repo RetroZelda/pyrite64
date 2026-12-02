@@ -10,6 +10,7 @@
 #include "scene/globalState.h"
 #include "scene/scene.h"
 #include "vi/swapChain.h"
+#include "debug/perfLog.h"
 
 void P64::RenderPipeline::setupLayer()
 {
@@ -47,7 +48,10 @@ void P64::RenderPipelineDefault::init()
     rdpq_attach(surf, surfDepth);
     scene.draw(VI::SwapChain::getDeltaTime());
 
-    Debug::Overlay::draw(surf);
+    { Debug::PerfLog::Scope ps{Debug::PerfLog::D_OVERLAY}; Debug::Overlay::draw(surf); }
+    // perf: the RSP reaches this point when it has run every command of the frame
+    Debug::PerfLog::rspMark(fbIndex);
+    Debug::PerfLog::drawEnd(fbIndex);
     rdpq_detach_cb((void(*)(void*))((void*)done), (void*)fbIndex);
   });
 }

@@ -8,6 +8,7 @@
 #include "lib/fifo.h"
 #include "lib/logger.h"
 #include "lib/ringBuffer.h"
+#include "debug/perfLog.h"
 
 namespace {
   constexpr uint32_t FB_COUNT = 3;
@@ -28,6 +29,7 @@ namespace {
   // At least up until the VI takes over. Otherwise, it runs risk of doing 2 RDP passes in parallel
   // leading to random corruptions
   volatile uint8_t blockNewFrame = false;
+  volatile uint64_t perfPassDone = 0; // perf: when the last render pass finished
   constinit surface_t *frameBuffers = nullptr;
 
   constinit uint64_t lastTicks{};
@@ -73,7 +75,9 @@ namespace {
     ++fbState[fbIndex];
     fbIdxForVI.push(fbIndex);
     blockNewFrame = false;
+    perfPassDone = get_ticks();
     enable_interrupts();
+    P64::Debug::PerfLog::rdpDone(fbIndex);
   }
 }
 
@@ -128,6 +132,8 @@ float P64::VI::SwapChain::getFPS()
 
 void P64::VI::SwapChain::nextFrame()
 {
+  const uint64_t perfWait0 = get_ticks();
+  const bool perfBlocked = blockNewFrame;
   auto kirq = kirq_begin_wait_vi();
   for (uint32_t __t = TICKS_READ() + TICKS_FROM_MS(200);; __rsp_check_assert(__FILE__, __LINE__, __func__))
   {
@@ -151,6 +157,19 @@ void P64::VI::SwapChain::nextFrame()
   while(fbState[freeIdx])++freeIdx;
 
   uint64_t newTicks = get_ticks();
+  {
+    // perf: split the wait into "the previous pass was still rendering" and "no free frame buffer"
+    uint64_t gpu = 0;
+    if(perfBlocked) {
+      disable_interrupts();
+      const uint64_t done = perfPassDone;
+      enable_interrupts();
+      gpu = done > perfWait0 ? done - perfWait0 : 0;
+      if(gpu > newTicks - perfWait0) gpu = newTicks - perfWait0;
+    }
+    Debug::PerfLog::add(Debug::PerfLog::W_GPU, gpu);
+    Debug::PerfLog::add(Debug::PerfLog::W_VSYNC, (newTicks - perfWait0) - gpu);
+  }
   uint64_t ticksDiff = newTicks - lastTicks;
 
   float newDelta = (float)((double)TICKS_TO_US(ticksDiff) * (1.0/1e6));
@@ -172,6 +191,7 @@ void P64::VI::SwapChain::nextFrame()
   blockNewFrame = true;
   enable_interrupts();
 
+  Debug::PerfLog::drawBegin(freeIdx);
   drawTask(&frameBuffers[freeIdx], freeIdx, renderPassDone);
 }
 
