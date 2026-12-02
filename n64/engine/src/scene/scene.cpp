@@ -175,6 +175,11 @@ void P64::Scene::update(float deltaTime)
 {
   using namespace Debug;
   PerfLog::frameBoundary(*this);
+  if(PerfLog::frozen()) {
+    // pixel check: the same scene state is drawn again, nothing moves in between
+    VI::SwapChain::nextFrame();
+    return;
+  }
   accumulator_ticks += TICKS_FROM_US((uint32_t)(deltaTime * 1000000.0f));
   
   joypad_poll();

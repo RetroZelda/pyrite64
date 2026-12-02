@@ -351,7 +351,7 @@ namespace P64::Comp
       // animation was not updated this frame by request, so lets not even bother drawing it.
       return;
     }
-    if(Debug::PerfLog::cullMode & Debug::PerfLog::CULL_OBJECTS) {
+    if(Debug::PerfLog::cullMode & Debug::PerfLog::CULL_ANIMATED) {
       // the box is the bind pose: grown, since a clip moves the limbs outside it
       const bool visible = Renderer::CullProto::sphereVisible(obj, data->model, data->vertexScale, 1.6f);
       const bool wasOut = data->flags & FLAG_OUT_OF_VIEW;

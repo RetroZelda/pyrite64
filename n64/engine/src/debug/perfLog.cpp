@@ -10,6 +10,9 @@
 #include <rspq_profile.h>
 
 #include "scene/scene.h"
+#include "scene/camera.h"
+#include "assets/assetManager.h"
+#include "vi/swapChain.h"
 #include "audio/audioManager.h"
 #include "../audio/audioManagerPrivate.h"
 
@@ -34,10 +37,13 @@ namespace P64::Debug::PerfLog
   uint32_t skipDrawMask = 0;
   bool skip2D = false;
   bool compTimers = true;
-  uint32_t cullMode = 0;
+  uint32_t cullMode = CULL_DEFAULT;
   uint32_t culledModels = 0;
   uint32_t culledParts = 0;
   uint32_t drawnParts = 0;
+  uint32_t staticModels = 0;
+  bool snap = false;
+  bool snapWindows = false;
 }
 
 namespace
@@ -99,6 +105,110 @@ namespace
   volatile uint32_t dpLast[4]{};
   volatile uint64_t dpSum[4]{};   // DP_CLOCK, DP_BUSY, DP_PIPE_BUSY, DP_TMEM_BUSY deltas (24 bit counters)
 
+  struct SnapRec
+  {
+    uint32_t asset; uint32_t uid; uint32_t parts; uint32_t verts;
+    fm_vec3_t center; float radius;
+    fm_vec3_t pos; fm_vec3_t scale; fm_quat_t rot; float vertexScale;
+    uint32_t mask[SNAP_MASK_WORDS];
+    char state;
+  };
+  constexpr uint32_t MAX_SNAP = 96;
+  SnapRec snaps[MAX_SNAP];
+  uint32_t snapCount = 0;
+
+  // pixel check (see pixelCheck() in the header)
+  enum class Chk : uint8_t { Off, Asked, DrawA, DrawB, DrawC };
+  Chk chk = Chk::Off;
+  char chkTag[64]{};
+  uint32_t chkCull = 0;
+  uint32_t chkSavedCull = 0;
+  bool chkSaved2D = false;
+  uint32_t chkLastFb = 0;      // frame buffer of the frame drawn last
+  uint32_t chkOlderFb = 0;     // ... and of the frame before that one
+  uint32_t chkPrevFb = 0;      // the control frame, kept for the comparison with the culled one
+  uint32_t chkFbBefore() { return chkOlderFb; }
+  uint32_t chkCtl[6]{};
+
+  // counts the pixels that differ between two frame buffers: out = count, max channel step, box x0,y0,x1,y1
+  void compareFrames(uint32_t fbA, uint32_t fbB, uint32_t out[6])
+  {
+    const surface_t* a = P64::VI::SwapChain::getFrameBuffer(fbA);
+    const surface_t* b = P64::VI::SwapChain::getFrameBuffer(fbB);
+    out[0] = 0; out[1] = 0; out[2] = a->width; out[3] = a->height; out[4] = 0; out[5] = 0;
+    const bool is16 = TEX_FORMAT_BITDEPTH(surface_get_format(a)) == 16;
+    for(uint32_t y = 0; y < a->height; ++y) {
+      const uint8_t* ra = (const uint8_t*)a->buffer + y * a->stride;
+      const uint8_t* rb = (const uint8_t*)b->buffer + y * b->stride;
+      if(memcmp(ra, rb, a->width * (is16 ? 2 : 4)) == 0) continue;
+      for(uint32_t x = 0; x < a->width; ++x) {
+        uint32_t d = 0;
+        if(is16) {
+          const uint16_t pa = ((const uint16_t*)ra)[x], pb = ((const uint16_t*)rb)[x];
+          if((pa >> 1) == (pb >> 1)) continue;   // bit 0 is coverage, not colour
+          for(int sh = 1; sh < 16; sh += 5) {
+            const int da = (pa >> sh) & 31, db = (pb >> sh) & 31;
+            const uint32_t dd = (uint32_t)(da > db ? da - db : db - da);
+            if(dd > d) d = dd;
+          }
+        } else {
+          const uint32_t pa = ((const uint32_t*)ra)[x], pb = ((const uint32_t*)rb)[x];
+          if((pa >> 8) == (pb >> 8)) continue;
+          for(int sh = 8; sh < 32; sh += 8) {
+            const int da = (pa >> sh) & 255, db = (pb >> sh) & 255;
+            const uint32_t dd = (uint32_t)(da > db ? da - db : db - da);
+            if(dd > d) d = dd;
+          }
+        }
+        out[0] += 1;
+        if(d > out[1]) out[1] = d;
+        if(x < out[2]) out[2] = x;
+        if(y < out[3]) out[3] = y;
+        if(x > out[4]) out[4] = x;
+        if(y > out[5]) out[5] = y;
+      }
+    }
+    if(out[0] == 0) { out[2] = 0; out[3] = 0; }
+  }
+
+  // one step of the pixel check per frame boundary; the frame drawn after it uses the state set here
+  void pixelCheckStep()
+  {
+    switch(chk)
+    {
+      case Chk::Off: break;
+      case Chk::Asked:
+        chkSavedCull = cullMode; chkSaved2D = skip2D;
+        cullMode = 0; skip2D = true;
+        chk = Chk::DrawA;
+        break;
+      case Chk::DrawA:   // frame A (culling off) is on its way, the control frame B comes next
+        chk = Chk::DrawB;
+        break;
+      case Chk::DrawB:   // A and B are drawn: compare them, then draw C with culling
+        chkPrevFb = chkLastFb;
+        rspq_wait();   // the RDP has finished both
+        // A is the buffer drawn before B: no frame was started since, so nothing has reused it
+        compareFrames(chkFbBefore(), chkPrevFb, chkCtl);
+        cullMode = chkCull;
+        chk = Chk::DrawC;
+        break;
+      case Chk::DrawC:
+      {
+        rspq_wait();
+        uint32_t d[6];
+        compareFrames(chkPrevFb, chkLastFb, d);
+        debugf("[PERF] X tag=%s cull=%lu ctl=%lu ctlmax=%lu diff=%lu max=%lu box=%lu,%lu,%lu,%lu px=%lu\n", chkTag,
+          (unsigned long)chkCull, (unsigned long)chkCtl[0], (unsigned long)chkCtl[1], (unsigned long)d[0], (unsigned long)d[1],
+          (unsigned long)d[2], (unsigned long)d[3], (unsigned long)d[4], (unsigned long)d[5],
+          (unsigned long)(P64::VI::SwapChain::getFrameBuffer(0)->width * P64::VI::SwapChain::getFrameBuffer(0)->height));
+        cullMode = chkSavedCull; skip2D = chkSaved2D;
+        chk = Chk::Off;
+        break;
+      }
+    }
+  }
+
   char line[224];
   int lineLen = 0;
   const char* linePrefix = "";
@@ -147,7 +257,8 @@ namespace
     memset(counter, 0, sizeof(counter));
     memset(drawCalls, 0, sizeof(drawCalls));
     memset(collStage, 0, sizeof(collStage));
-    culledModels = 0; culledParts = 0; drawnParts = 0;
+    culledModels = 0; culledParts = 0; drawnParts = 0; staticModels = 0;
+    snap = false; snapCount = 0;
     memset(comp, 0, sizeof(comp));
     memset(script, 0, sizeof(script));
     for(uint32_t i = 0; i < userCount; ++i) { user[i].upd = 0; user[i].draw = 0; }
@@ -223,6 +334,8 @@ namespace
     linePut("cullmodels=%lu", (unsigned long)culledModels);
     linePut("cullparts=%lu", (unsigned long)culledParts);
     linePut("drawparts=%lu", (unsigned long)drawnParts);
+    linePut("statics=%lu", (unsigned long)staticModels);
+    linePut("cullmode=%lu", (unsigned long)cullMode);
 
     lineStart("P");
     static const char* const PHASE_NAMES[PHASE_COUNT] = {
@@ -296,6 +409,31 @@ namespace
     }
 #endif
     lineFlush();
+
+    // what the camera culled in the window's last frame
+    if(snapCount > 0) {
+      auto &cam = scene.getActiveCamera();
+      const fm_vec3_t camPos = cam.getPos();
+      fm_vec3_t dir = cam.getTarget() - camPos;
+      fm_vec3_norm(&dir, &dir);
+      debugf("[PERF] V %lu pos=%.1f,%.1f,%.1f dir=%.3f,%.3f,%.3f fov=%.3f near=%.1f far=%.1f aspect=%.3f models=%lu\n",
+        (unsigned long)windowId, (double)camPos.x, (double)camPos.y, (double)camPos.z, (double)dir.x, (double)dir.y, (double)dir.z,
+        (double)cam.fov, (double)cam.near, (double)cam.far, (double)cam.aspectRatio, (unsigned long)snapCount);
+      for(uint32_t i = 0; i < snapCount; ++i) {
+        const SnapRec &r = snaps[i];
+        char hex[SNAP_MASK_WORDS * 8 + 1];
+        uint32_t words = (r.parts + 31) / 32;
+        if(words > SNAP_MASK_WORDS) words = SNAP_MASK_WORDS;
+        int at = 0;
+        for(uint32_t w = 0; w < words && r.state == 'P'; ++w) at += snprintf(hex + at, sizeof(hex) - at, "%08lx", (unsigned long)r.mask[w]);
+        hex[at] = 0;
+        debugf("[PERF] M %lu a=%lu u=%lu st=%c n=%lu v=%lu c=%.1f,%.1f,%.1f r=%.1f p=%.2f,%.2f,%.2f s=%.3f,%.3f,%.3f q=%.4f,%.4f,%.4f,%.4f k=%.6f m=%s\n",
+          (unsigned long)windowId, (unsigned long)r.asset, (unsigned long)r.uid, r.state, (unsigned long)r.parts, (unsigned long)r.verts,
+          (double)r.center.x, (double)r.center.y, (double)r.center.z, (double)r.radius,
+          (double)r.pos.x, (double)r.pos.y, (double)r.pos.z, (double)r.scale.x, (double)r.scale.y, (double)r.scale.z,
+          (double)r.rot.x, (double)r.rot.y, (double)r.rot.z, (double)r.rot.w, (double)r.vertexScale, at ? hex : "-");
+      }
+    }
   }
 }
 
@@ -316,7 +454,21 @@ void P64::Debug::PerfLog::setAuto(uint32_t frames)
 
 bool P64::Debug::PerfLog::busy()
 {
-  return active || pending;
+  return active || pending || chk != Chk::Off;
+}
+
+void P64::Debug::PerfLog::pixelCheck(const char* newTag, uint32_t cull)
+{
+  if(active || pending || chk != Chk::Off) return;
+  strncpy(chkTag, newTag, sizeof(chkTag) - 1);
+  chkTag[sizeof(chkTag) - 1] = 0;
+  chkCull = cull;
+  chk = Chk::Asked;
+}
+
+bool P64::Debug::PerfLog::frozen()
+{
+  return chk != Chk::Off && chk != Chk::Asked;
 }
 
 void P64::Debug::PerfLog::frameBoundary(Scene& scene)
@@ -337,10 +489,17 @@ void P64::Debug::PerfLog::frameBoundary(Scene& scene)
 
     if(--framesLeft == 0) {
       active = false;
+      snap = false;
       print(scene);
       ++windowId;
+    } else if(framesLeft == 1 && cullMode != 0 && snapWindows) {
+      // the frame that starts now is the window's last: static models record what the camera culled
+      snapCount = 0;
+      snap = true;
     }
   }
+
+  if(chk != Chk::Off) { pixelCheckStep(); lastBoundary = get_ticks(); return; }
 
   if(!active && !pending && autoFrames) begin("auto", autoFrames);
 
@@ -367,6 +526,8 @@ void P64::Debug::PerfLog::collisionStep(Scene& scene)
 void P64::Debug::PerfLog::drawBegin(uint32_t fbIndex)
 {
   tDrawBegin[fbIndex % 3] = get_ticks();
+  chkOlderFb = chkLastFb;
+  chkLastFb = fbIndex;
 }
 
 void P64::Debug::PerfLog::drawEnd(uint32_t fbIndex)
@@ -416,4 +577,28 @@ void P64::Debug::PerfLog::measureLogCost()
   }
   const uint64_t t1 = get_ticks();
   debugf("[PERF] L lines=%d total_us=%lu per_line_us=%lu\n", LINES, us(t1 - t0), us((t1 - t0) / LINES));
+}
+
+void P64::Debug::PerfLog::noteAsset(uint32_t assetIdx, const T3DModel* model)
+{
+  static uint32_t seen[64]{};
+  if(assetIdx >= 64 * 32 || (seen[assetIdx >> 5] & (1u << (assetIdx & 31)))) return;
+  seen[assetIdx >> 5] |= 1u << (assetIdx & 31);
+  const char* path = P64::AssetManager::getPathByIndex(assetIdx);
+  debugf("[PERF] A %lu path=%s v=%lu bb=%d,%d,%d,%d,%d,%d\n", (unsigned long)assetIdx, path ? path : "?",
+    (unsigned long)model->totalVertCount, model->aabbMin[0], model->aabbMin[1], model->aabbMin[2],
+    model->aabbMax[0], model->aabbMax[1], model->aabbMax[2]);
+}
+
+void P64::Debug::PerfLog::snapModel(uint32_t asset, uint32_t uid, char state, uint32_t parts, uint32_t verts,
+  const fm_vec3_t &centerMeters, float radiusMeters, const fm_vec3_t &pos, const fm_vec3_t &scale, const fm_quat_t &rot,
+  float vertexScale, const uint32_t* mask)
+{
+  if(!snap || snapCount >= MAX_SNAP) return;
+  SnapRec &r = snaps[snapCount++];
+  r.asset = asset;
+  r.uid = uid; r.state = state; r.parts = parts; r.verts = verts;
+  r.center = centerMeters; r.radius = radiusMeters;
+  r.pos = pos; r.scale = scale; r.rot = rot; r.vertexScale = vertexScale;
+  for(uint32_t i = 0; i < SNAP_MASK_WORDS; ++i) r.mask[i] = mask ? mask[i] : 0;
 }

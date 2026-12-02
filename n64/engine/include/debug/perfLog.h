@@ -6,6 +6,7 @@
  */
 #pragma once
 #include <libdragon.h>
+#include <t3d/t3dmodel.h>
 
 namespace P64 { class Scene; }
 
@@ -59,11 +60,17 @@ namespace P64::Debug::PerfLog
   extern uint32_t skipDrawMask;   // bit = component id: its draw() calls are left out
   extern bool skip2D;             // the SCENE_DRAW_2D hooks are left out
   extern bool compTimers;         // false: the per-component / per-script timers of the scene loops are skipped
-  // culling prototype (scene/components/model.cpp, animModel.cpp), off by default:
-  //   CULL_OBJECTS  a model whose bounding sphere is outside the view is not drawn at all
-  //   CULL_PARTS    a big static model is drawn part by part, the parts outside the view are left out
-  //   CULL_ANIM     an animated model that was not drawn last frame skips its skeleton update
-  constexpr uint32_t CULL_OBJECTS = 1, CULL_PARTS = 2, CULL_ANIM = 4;
+  // culling (scene/components/model.cpp, animModel.cpp):
+  //   CULL_STATIC    a static model whose bounding sphere is outside the view is not drawn at all
+  //   CULL_PARTS     a big static model is drawn part by part, the parts outside the view are left out
+  //   CULL_ANIM      an animated model that was not drawn last frame skips its skeleton update
+  //   CULL_ANIMATED  an animated model whose (grown) bounding sphere is outside the view is not drawn
+  constexpr uint32_t CULL_STATIC = 1, CULL_PARTS = 2, CULL_ANIM = 4, CULL_ANIMATED = 32;
+  // Every static object is culled unless a measurement turns it off: this is what the engine does by default.
+  constexpr uint32_t CULL_DEFAULT = CULL_STATIC | CULL_PARTS;
+  // Self-test of the pixel check only: also leaves out every fourth part that is in view, which must show up
+  // as differing pixels. If the check reports none with this on, the check is not looking at the right frames.
+  constexpr uint32_t CULL_SELFTEST = 64;
   // measurement only, with CULL_PARTS: SPLIT_ALL draws every part (no view test), MAT_ONCE sets only the first
   // material of a model (wrong colours): their difference is what the model's material switches cost
   constexpr uint32_t SPLIT_ALL = 8, MAT_ONCE = 16;
@@ -71,6 +78,19 @@ namespace P64::Debug::PerfLog
   extern uint32_t culledModels;   // window counters, see Counter
   extern uint32_t culledParts;
   extern uint32_t drawnParts;
+  extern uint32_t staticModels;   // static model draws that reached the culling test
+
+  // What the camera culled, for the report's map: during the last frame of a window every static model
+  // records its state, and the window prints one line per model ([PERF] M) and the camera ([PERF] V).
+  extern bool snap;
+  extern bool snapWindows;   // the tour switches the record on; free-play windows stay short
+  constexpr uint32_t SNAP_MASK_WORDS = 8;   // drawn-part bits of one model, up to 256 parts
+  /// state: 'D' drawn whole, 'C' culled whole, 'P' drawn in parts (mask holds the parts that were drawn)
+  void snapModel(uint32_t asset, uint32_t uid, char state, uint32_t parts, uint32_t verts, const fm_vec3_t &centerMeters,
+                 float radiusMeters, const fm_vec3_t &pos, const fm_vec3_t &scale, const fm_quat_t &rot, float vertexScale,
+                 const uint32_t* mask);
+  /// names a model asset in the log once ([PERF] A: path, vertex count, bounding box), so the records can refer to it
+  void noteAsset(uint32_t assetIdx, const T3DModel* model);
 
   inline void add(Phase p, uint64_t ticks) { if(active) phase[p] += ticks; }
   inline void count(Counter c, uint32_t n = 1) { if(active) counter[c] += n; }
@@ -103,4 +123,11 @@ namespace P64::Debug::PerfLog
 
   /** One-off: what one log line costs on this machine (cartridge USB vs emulator). */
   void measureLogCost();
+
+  // Pixel check: is a culled frame the same picture? The scene is frozen (no update) and drawn three times,
+  // without the 2D pass: culling off, culling off again (the control: what differs between two frames anyway),
+  // then with 'cull'. The frame buffers are compared and one [PERF] X line is printed. busy() covers it.
+  void pixelCheck(const char* tag, uint32_t cull);
+  /// true while the pixel check holds the scene still: Scene::update() draws and does nothing else
+  bool frozen();
 }

@@ -17,23 +17,28 @@
 #include "debug/perfLog.h"
 #include <vector>
 
-// ---- culling prototype (perf/n1-eval) -----------------------------------------------------------------------
-// A static model is one rspq block today: everything in it goes to the RSP every frame, on screen or not.
-// Here a model with several parts also gets one block per part and a bounding box per part (from its vertices),
-// plus one block per material, so the parts outside the view can be left out. tiny3d's importer makes a part
-// from up to 70 vertices of neighbouring triangles, so a part is a small patch of the level.
+// ---- culling of static models (perf/n1-eval) -----------------------------------------------------------------
+// A static model used to be one rspq block: everything in it went to the RSP every frame, on screen or not.
+// Now every static model is tested against the view before it is drawn (the bounding sphere of its box), and a
+// model with several parts also gets one block per part and a bounding box per part (from its vertices), plus
+// one block per material, so the parts outside the view are left out. tiny3d's importer makes a part from up to
+// 70 vertices of consecutive triangles (in vertex-cache order, not by position): compact where the mesh is
+// well connected, as wide as the level where it is made of loose quads.
+// Debug::PerfLog::cullMode switches it, and it is on by default.
 namespace P64::Renderer::CullProto
 {
-  struct Part { int16_t min[3]; int16_t max[3]; rspq_block_t* block; };
+  struct Part { int16_t min[3]; int16_t max[3]; uint16_t verts; rspq_block_t* block; };
   struct Obj { rspq_block_t* matBegin; rspq_block_t* matEnd; uint16_t first; uint16_t count; };
   struct ModelData
   {
     T3DModel* model{};
     uint32_t refs{};
+    uint32_t uid{};   // names the model in the perf log ([PERF] B at build, [PERF] M per window)
     std::vector<Obj> objects{};
     std::vector<Part> parts{};
   };
   std::vector<ModelData*> models{};
+  uint32_t nextUid = 1;
 
   constexpr uint32_t MIN_PARTS = 4; // smaller models are culled whole (bounding sphere)
 
@@ -84,13 +89,15 @@ namespace P64::Renderer::CullProto
     return partCount >= MIN_PARTS;
   }
 
-  ModelData* acquire(T3DModel* model)
+  ModelData* acquire(T3DModel* model, uint32_t assetIdx)
   {
     for(auto* m : models) {
       if(m->model == model) { ++m->refs; return m; }
     }
     if(!canSplit(model)) return nullptr;
 
+    heap_stats_t heapBefore;
+    sys_get_heap_stats(&heapBefore);
     auto* m = new ModelData();
     m->model = model;
     m->refs = 1;
@@ -122,6 +129,7 @@ namespace P64::Renderer::CullProto
             if(pos[a] > cp.max[a]) cp.max[a] = pos[a];
           }
         }
+        cp.verts = part->vertLoadCount;
         rspq_block_begin();
           drawPart(part);
         cp.block = rspq_block_end();
@@ -129,7 +137,24 @@ namespace P64::Renderer::CullProto
       }
       m->objects.push_back(o);
     }
+    m->uid = nextUid++;
     models.push_back(m);
+
+    // the boxes of its parts, for the report's map of what the camera culls: four parts per line
+    heap_stats_t heapAfter;
+    sys_get_heap_stats(&heapAfter);
+    debugf("[PERF] B %lu a=%lu n=%lu v=%lu mem=%ld\n", (unsigned long)m->uid, (unsigned long)assetIdx, (unsigned long)m->parts.size(),
+      (unsigned long)model->totalVertCount, (long)(heapAfter.used - heapBefore.used));
+    for(uint32_t i = 0; i < m->parts.size(); i += 4) {
+      char buf[200];
+      int at = snprintf(buf, sizeof(buf), "[PERF] b %lu %lu", (unsigned long)m->uid, (unsigned long)i);
+      for(uint32_t k = i; k < i + 4 && k < m->parts.size(); ++k) {
+        const Part &pt = m->parts[k];
+        at += snprintf(buf + at, sizeof(buf) - at, " %d,%d,%d,%d,%d,%d,%d", pt.min[0], pt.min[1], pt.min[2],
+          pt.max[0], pt.max[1], pt.max[2], (int)pt.verts);
+      }
+      debugf("%s\n", buf);
+    }
     return m;
   }
 
@@ -145,11 +170,12 @@ namespace P64::Renderer::CullProto
     delete m;
   }
 
-  // the view frustum (render units, world space) in the model's vertex space, for an object with a uniform scale
+  // the view frustum (render units, world space) in the model's vertex space: with world = R (S v) + t,
+  // a plane n . x + d becomes (S R^-1 n) . v + (d + n . t)
   T3DFrustum frustumInModelSpace(const P64::Object &obj, float vertexScale)
   {
     const float renderScale = P64::Renderer::getRenderScale();
-    const float s = obj.scale.x * (vertexScale * renderScale);
+    const fm_vec3_t sc = obj.scale * (vertexScale * renderScale);
     const fm_vec3_t t = obj.pos * renderScale;
     fm_quat_t invRot;
     fm_quat_inverse(&invRot, &obj.rot);
@@ -160,29 +186,35 @@ namespace P64::Renderer::CullProto
       fm_vec3_t n{{pl.v[0], pl.v[1], pl.v[2]}};
       pl.v[3] += fm_vec3_dot(&n, &t);
       if(hasRot) n = invRot * n;
-      pl.v[0] = n.x * s; pl.v[1] = n.y * s; pl.v[2] = n.z * s;
+      pl.v[0] = n.x * sc.x; pl.v[1] = n.y * sc.y; pl.v[2] = n.z * sc.z;
     }
     return fr;
   }
 
-  // false: the whole model is outside the view (bounding sphere of its box, grown by 'grow' for animated models)
-  bool sphereVisible(const P64::Object &obj, const T3DModel* model, float vertexScale, float grow)
+  // the bounding sphere of the model's box in the world, in render units ('grow' widens it for animated models)
+  void boundingSphere(const P64::Object &obj, const T3DModel* model, float vertexScale, float grow, fm_vec3_t &center, float &radius)
   {
     const float renderScale = P64::Renderer::getRenderScale();
-    const float s = obj.scale.x * (vertexScale * renderScale);
-    fm_vec3_t c{{
-      (float)(model->aabbMin[0] + model->aabbMax[0]) * 0.5f,
-      (float)(model->aabbMin[1] + model->aabbMax[1]) * 0.5f,
-      (float)(model->aabbMin[2] + model->aabbMax[2]) * 0.5f,
+    const fm_vec3_t sc = obj.scale * (vertexScale * renderScale);
+    const fm_vec3_t c{{
+      (float)(model->aabbMin[0] + model->aabbMax[0]) * 0.5f * sc.x,
+      (float)(model->aabbMin[1] + model->aabbMax[1]) * 0.5f * sc.y,
+      (float)(model->aabbMin[2] + model->aabbMax[2]) * 0.5f * sc.z,
     }};
     const fm_vec3_t h{{
-      (float)(model->aabbMax[0] - model->aabbMin[0]) * 0.5f,
-      (float)(model->aabbMax[1] - model->aabbMin[1]) * 0.5f,
-      (float)(model->aabbMax[2] - model->aabbMin[2]) * 0.5f,
+      (float)(model->aabbMax[0] - model->aabbMin[0]) * 0.5f * sc.x,
+      (float)(model->aabbMax[1] - model->aabbMin[1]) * 0.5f * sc.y,
+      (float)(model->aabbMax[2] - model->aabbMin[2]) * 0.5f * sc.z,
     }};
-    const float maxScale = fmaxf(fmaxf(fabsf(obj.scale.x), fabsf(obj.scale.y)), fabsf(obj.scale.z)) * (vertexScale * renderScale);
-    const float radius = sqrtf(fm_vec3_dot(&h, &h)) * maxScale * grow;
-    c = obj.rot * (c * s) + obj.pos * renderScale;
+    radius = sqrtf(fm_vec3_dot(&h, &h)) * grow;
+    center = obj.rot * c + obj.pos * renderScale;
+  }
+
+  // false: the whole model is outside the view
+  bool sphereVisible(const P64::Object &obj, const T3DModel* model, float vertexScale, float grow)
+  {
+    fm_vec3_t c; float radius;
+    boundingSphere(obj, model, vertexScale, grow, c, radius);
     return t3d_frustum_vs_sphere(&t3d_viewport_get()->viewFrustum, &c, radius);
   }
 }
@@ -312,8 +344,9 @@ namespace P64::Comp
       return;
     }
 
-    // culling prototype: whole static models only (no per-mesh filter, no BVH culling of their own)
-    if(!separate) data->cullData = Renderer::CullProto::acquire(data->model);
+    // per-part blocks for whole static models; one with a per-mesh filter or BVH culling of its own is tested whole
+    Debug::PerfLog::noteAsset(data->assetIdx, data->model);
+    if(!separate) data->cullData = Renderer::CullProto::acquire(data->model, data->assetIdx);
 
     if(separate)
     {
@@ -339,11 +372,24 @@ namespace P64::Comp
   void Model::draw(Object &obj, Model* data, float deltaTime)
   {
     using namespace Debug;
-    if((PerfLog::cullMode & PerfLog::CULL_OBJECTS) && !data->cullData
-      && !Renderer::CullProto::sphereVisible(obj, data->model, data->vertexScale, 1.0f)) {
+    auto *cull = (Renderer::CullProto::ModelData*)data->cullData;
+    PerfLog::staticModels += 1;
+
+    // Culling for every static object: outside the view, nothing of it is sent to the RSP.
+    fm_vec3_t sphereC{}; float sphereR = 0.0f;
+    const bool wantSphere = (PerfLog::cullMode & PerfLog::CULL_STATIC) || PerfLog::snap;
+    if(wantSphere) Renderer::CullProto::boundingSphere(obj, data->model, data->vertexScale, 1.0f, sphereC, sphereR);
+    if((PerfLog::cullMode & PerfLog::CULL_STATIC) && !t3d_frustum_vs_sphere(&t3d_viewport_get()->viewFrustum, &sphereC, sphereR)) {
       PerfLog::culledModels += 1;
+      if(PerfLog::snap) {
+        const float inv = Renderer::getInvRenderScale();
+        PerfLog::snapModel(data->assetIdx, cull ? cull->uid : 0, 'C', cull ? cull->parts.size() : 0, data->model->totalVertCount,
+          sphereC * inv, sphereR * inv, obj.pos, obj.scale, obj.rot, data->vertexScale, nullptr);
+      }
       return;
     }
+    uint32_t snapMask[PerfLog::SNAP_MASK_WORDS]{};
+    char snapState = 'D';
 
     auto mat = data->matFP.getNext();
     Renderer::fillModelMatrixFP(mat, obj.scale, obj.rot, obj.pos, data->vertexScale);
@@ -372,8 +418,8 @@ namespace P64::Comp
       }
     } else {
       if(data->meshIdxCount == 0) {
-        auto *cull = (Renderer::CullProto::ModelData*)data->cullData;
         if(cull && (PerfLog::cullMode & PerfLog::CULL_PARTS)) {
+          snapState = 'P';
           const T3DFrustum frustum = Renderer::CullProto::frustumInModelSpace(obj, data->vertexScale);
           const bool testView = !(PerfLog::cullMode & PerfLog::SPLIT_ALL);
           bool anyMat = false;
@@ -382,9 +428,11 @@ namespace P64::Comp
             for(uint32_t p = co.first; p < (uint32_t)co.first + co.count; ++p) {
               const auto &part = cull->parts[p];
               if(testView && !t3d_frustum_vs_aabb_s16(&frustum, part.min, part.max)) { PerfLog::culledParts += 1; continue; }
+              if((PerfLog::cullMode & PerfLog::CULL_SELFTEST) && (p & 3) == 1) continue;
               if(!matSet) { rspq_block_run(co.matBegin); matSet = true; anyMat = true; }
               rspq_block_run(part.block);
               PerfLog::drawnParts += 1;
+              if(p < PerfLog::SNAP_MASK_WORDS * 32) snapMask[p >> 5] |= 1u << (p & 31);
             }
             if(matSet && co.matEnd) rspq_block_run(co.matEnd);
           }
@@ -398,5 +446,11 @@ namespace P64::Comp
 
     material.end();
     if(data->layerRef)DrawLayer::useDefault();
+
+    if(PerfLog::snap) {
+      const float inv = Renderer::getInvRenderScale();
+      PerfLog::snapModel(data->assetIdx, cull ? cull->uid : 0, snapState, cull ? cull->parts.size() : 0, data->model->totalVertCount,
+        sphereC * inv, sphereR * inv, obj.pos, obj.scale, obj.rot, data->vertexScale, snapMask);
+    }
   }
 }
