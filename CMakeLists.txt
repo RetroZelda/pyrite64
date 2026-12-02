@@ -437,6 +437,7 @@ if(PYRITE64_BUILD_TESTS)
         tests/interactions.cpp
         tests/locale.cpp
         tests/dialog.cpp
+        tests/meshBvhRay.cpp
         src/utils/codeParser.cpp
         src/utils/logger.cpp
         src/project/events/eventBindings.cpp

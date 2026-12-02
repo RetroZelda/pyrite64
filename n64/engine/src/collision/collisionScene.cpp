@@ -1775,31 +1775,20 @@ namespace P64::Coll {
         }};
 
 
-        uint16_t triCandidates[RAYCAST_MAX_TRIANGLE_TESTS];
-        int triCount = mesh->queryTriangles(localRay, triCandidates, RAYCAST_MAX_TRIANGLE_TESTS);
-        for(int i = 0; i < triCount; ++i) {
-          const int triIdx = triCandidates[i];
+        // Without scale, local distances are world distances: a mesh farther away than the best hit so far is
+        // left at its root box. (A scaled mesh keeps the world maxDistance, as before.)
+        if(!mesh->hasScale()) localRay.maxDistance = fminf(ray.maxDistance, hit.distance);
 
-          const MeshTriangleIndices &tri = mesh->triangles_[triIdx];
+        if(!mesh->raycastClosest(localRay, currentHit)) continue;
 
-          // Get vertices in local space
-          fm_vec3_t v0 = mesh->vertices_[tri.indices[0]];
-          fm_vec3_t v1 = mesh->vertices_[tri.indices[1]];
-          fm_vec3_t v2 = mesh->vertices_[tri.indices[2]];
+        currentHit.point = mesh->hasTransform() ? mesh->toWorldSpace(currentHit.point) : currentHit.point;
+        currentHit.normal = mesh->hasTransform() ? mesh->localNormalToWorld(currentHit.normal) : currentHit.normal;
+        const fm_vec3_t hitDelta = currentHit.point - ray.origin;
+        currentHit.distance = fm_vec3_len(&hitDelta);
+        currentHit.hitObjectId = mesh->owner_ ? mesh->owner_->id : 0;
 
-          currentHit.distance = std::numeric_limits<float>::max();
-          currentHit.didHit = false;
-          if(!ray_triangle_intersection(localRay, v0, v1, v2, mesh->normals_[triIdx], currentHit)) continue;
-
-          currentHit.point = mesh->hasTransform() ? mesh->toWorldSpace(currentHit.point) : currentHit.point;
-          currentHit.normal = mesh->hasTransform() ? mesh->localNormalToWorld(currentHit.normal) : currentHit.normal;
-          const fm_vec3_t hitDelta = currentHit.point - ray.origin;
-          currentHit.distance = fm_vec3_len(&hitDelta);
-          currentHit.hitObjectId = mesh->owner_ ? mesh->owner_->id : 0;
-
-          if(currentHit.didHit && currentHit.distance < hit.distance && currentHit.distance <= ray.maxDistance) {
-            hit = currentHit;
-          }
+        if(currentHit.didHit && currentHit.distance < hit.distance && currentHit.distance <= ray.maxDistance) {
+          hit = currentHit;
         }
       }
     }

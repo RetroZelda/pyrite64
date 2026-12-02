@@ -8,6 +8,7 @@
 #include "scene/object.h"
 #include "collision/epa.h"
 #include "collision/meshBvhBuilder.h"
+#include "collision/raycast.h"
 
 namespace P64::Coll {
 
@@ -24,6 +25,7 @@ namespace P64::Coll {
       return {fm_vec3_t{{node.min[0], node.min[1], node.min[2]}},
               fm_vec3_t{{node.max[0], node.max[1], node.max[2]}}};
     }
+
   }
 
   // ── MeshTriangle ──────────────────────────────────────────────────
@@ -283,6 +285,27 @@ namespace P64::Coll {
   int MeshCollider::queryTriangles(const Raycast &localRay, uint16_t *outCandidates, int maxCandidates) const {
     return queryMeshBvh(triangleBvh_, meshBvhNodeCount(triangleCount_), outCandidates, maxCandidates,
       [&](const MeshBvhNode &node) { return aabbIntersectsRay(nodeBounds(node), localRay); });
+  }
+
+  bool MeshCollider::raycastClosest(const Raycast &localRay, RaycastHit &hit) const {
+    if(!triangleBvh_ || triangleCount_ == 0) return false;
+    Raycast ray = localRay;
+    RaycastHit triHit{};
+    float bestT;
+    const int tri = raycastMeshBvh(triangleBvh_, meshBvhNodeCount(triangleCount_), localRay.origin.v, localRay.dir.v,
+      localRay.invDir.v, localRay.maxDistance, bestT,
+      [&](uint16_t triIdx, float maxT) -> float {
+        const MeshTriangleIndices &indices = triangles_[triIdx];
+        ray.maxDistance = maxT;
+        RaycastHit h{};
+        if(!ray_triangle_intersection(ray, vertices_[indices.indices[0]], vertices_[indices.indices[1]],
+                                      vertices_[indices.indices[2]], normals_[triIdx], h)) return -1.0f;
+        triHit = h;                        // the walk only keeps hits nearer than all before: the last one is the best
+        return h.distance;
+      });
+    if(tri < 0) return false;
+    hit = triHit;
+    return true;
   }
 
   // ── Load Mesh Collider with the BVH built by the Pyrite Editor ──────────────────────────────────

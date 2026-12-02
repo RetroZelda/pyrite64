@@ -18,6 +18,7 @@ namespace P64::Coll {
 
   class CollisionScene;
   struct Raycast;
+  struct RaycastHit;
   struct EpaResult;
   struct Collider;
 
@@ -70,6 +71,13 @@ namespace P64::Coll {
     /// Query the static local-space BVH, returning triangle indices directly.
     int queryTriangles(const AABB &localBounds, uint16_t *outCandidates, int maxCandidates) const;
     int queryTriangles(const Raycast &localRay, uint16_t *outCandidates, int maxCandidates) const;
+    /**
+     * The nearest triangle a local-space ray hits, within its maxDistance.
+     * Walks the BVH nearer box first and skips every box that starts beyond the best hit so far, so a ray stops
+     * soon after its first hit and the nearest one is never missed (there is no cap on the triangles it visits).
+     * @return true when it hit: 'hit' is in local space, its distance along localRay.dir
+     */
+    bool raycastClosest(const Raycast &localRay, RaycastHit &hit) const;
 
     const AABB &localRootAabb() const { return localRootAabb_; }
     const AABB &worldAabb() const { return worldAabb_; }
