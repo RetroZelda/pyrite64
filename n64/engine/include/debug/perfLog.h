@@ -59,6 +59,18 @@ namespace P64::Debug::PerfLog
   extern uint32_t skipDrawMask;   // bit = component id: its draw() calls are left out
   extern bool skip2D;             // the SCENE_DRAW_2D hooks are left out
   extern bool compTimers;         // false: the per-component / per-script timers of the scene loops are skipped
+  // culling prototype (scene/components/model.cpp, animModel.cpp), off by default:
+  //   CULL_OBJECTS  a model whose bounding sphere is outside the view is not drawn at all
+  //   CULL_PARTS    a big static model is drawn part by part, the parts outside the view are left out
+  //   CULL_ANIM     an animated model that was not drawn last frame skips its skeleton update
+  constexpr uint32_t CULL_OBJECTS = 1, CULL_PARTS = 2, CULL_ANIM = 4;
+  // measurement only, with CULL_PARTS: SPLIT_ALL draws every part (no view test), MAT_ONCE sets only the first
+  // material of a model (wrong colours): their difference is what the model's material switches cost
+  constexpr uint32_t SPLIT_ALL = 8, MAT_ONCE = 16;
+  extern uint32_t cullMode;
+  extern uint32_t culledModels;   // window counters, see Counter
+  extern uint32_t culledParts;
+  extern uint32_t drawnParts;
 
   inline void add(Phase p, uint64_t ticks) { if(active) phase[p] += ticks; }
   inline void count(Counter c, uint32_t n = 1) { if(active) counter[c] += n; }

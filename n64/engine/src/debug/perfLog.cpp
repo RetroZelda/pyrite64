@@ -34,6 +34,10 @@ namespace P64::Debug::PerfLog
   uint32_t skipDrawMask = 0;
   bool skip2D = false;
   bool compTimers = true;
+  uint32_t cullMode = 0;
+  uint32_t culledModels = 0;
+  uint32_t culledParts = 0;
+  uint32_t drawnParts = 0;
 }
 
 namespace
@@ -143,6 +147,7 @@ namespace
     memset(counter, 0, sizeof(counter));
     memset(drawCalls, 0, sizeof(drawCalls));
     memset(collStage, 0, sizeof(collStage));
+    culledModels = 0; culledParts = 0; drawnParts = 0;
     memset(comp, 0, sizeof(comp));
     memset(script, 0, sizeof(script));
     for(uint32_t i = 0; i < userCount; ++i) { user[i].upd = 0; user[i].draw = 0; }
@@ -215,6 +220,9 @@ namespace
     linePut("hidden=%lu", (unsigned long)counter[N_HIDDEN]);
     linePut("heap=%lu", (unsigned long)heap.used);
     linePut("memobj=%lu", (unsigned long)scene.memObjects);
+    linePut("cullmodels=%lu", (unsigned long)culledModels);
+    linePut("cullparts=%lu", (unsigned long)culledParts);
+    linePut("drawparts=%lu", (unsigned long)drawnParts);
 
     lineStart("P");
     static const char* const PHASE_NAMES[PHASE_COUNT] = {

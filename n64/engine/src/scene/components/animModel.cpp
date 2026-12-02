@@ -19,6 +19,13 @@
 
 #include "lib/animController.h"
 #include "lib/logger.h"
+#include "debug/perfLog.h"
+
+// culling prototype, see scene/components/model.cpp
+namespace P64::Renderer::CullProto
+{
+  bool sphereVisible(const P64::Object &obj, const T3DModel* model, float vertexScale, float grow);
+}
 
 namespace
 {
@@ -278,7 +285,11 @@ namespace P64::Comp
       t3d_anim_update(&data->anims[data->animIdxMain], dt);
     }
 
-    t3d_skeleton_update(&data->skelMain);
+    // culling prototype: a model that was outside the view last frame keeps its clip running (events and
+    // timing stay exact) but does not rebuild its bone matrices
+    if(!((Debug::PerfLog::cullMode & Debug::PerfLog::CULL_ANIM) && (data->flags & FLAG_OUT_OF_VIEW))) {
+      t3d_skeleton_update(&data->skelMain);
+    }
 
     // Fork: event graph, MainFinished when a non-looping main animation stops
     const bool playing = data->anims[data->animIdxMain].isPlaying != 0;
@@ -339,6 +350,17 @@ namespace P64::Comp
     if(data->flags & FLAG_NOT_UPDATED) {
       // animation was not updated this frame by request, so lets not even bother drawing it.
       return;
+    }
+    if(Debug::PerfLog::cullMode & Debug::PerfLog::CULL_OBJECTS) {
+      // the box is the bind pose: grown, since a clip moves the limbs outside it
+      const bool visible = Renderer::CullProto::sphereVisible(obj, data->model, data->vertexScale, 1.6f);
+      const bool wasOut = data->flags & FLAG_OUT_OF_VIEW;
+      data->flags = visible ? (data->flags & ~FLAG_OUT_OF_VIEW) : (data->flags | FLAG_OUT_OF_VIEW);
+      if(!visible) { Debug::PerfLog::culledModels += 1; return; }
+      // back in view with stale bone matrices: rebuild them before drawing
+      if(wasOut && (Debug::PerfLog::cullMode & Debug::PerfLog::CULL_ANIM)) t3d_skeleton_update(&data->skelMain);
+    } else {
+      data->flags &= ~FLAG_OUT_OF_VIEW;
     }
     auto mat = data->matFP.getNext();
     Renderer::fillModelMatrixFP(mat, obj.scale, obj.rot, obj.pos, data->vertexScale);

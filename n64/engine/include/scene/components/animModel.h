@@ -58,6 +58,7 @@ namespace P64::Comp
       static constexpr uint8_t FLAG_NOT_UPDATED  = 1 << 0; // skipped this frame by the stagger, not drawn
       static constexpr uint8_t FLAG_NO_BLEND     = 1 << 1;
       static constexpr uint8_t FLAG_BLEND_WARNED = 1 << 2;
+      static constexpr uint8_t FLAG_OUT_OF_VIEW  = 1 << 3; // culling prototype (perf/n1-eval): not drawn last frame
 
       static constexpr uint8_t ATTACHED_NONE  = 0;
       static constexpr uint8_t ATTACHED_MAIN  = 1;
