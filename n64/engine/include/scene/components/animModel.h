@@ -58,6 +58,10 @@ namespace P64::Comp
       static constexpr uint8_t FLAG_NOT_UPDATED  = 1 << 0; // skipped this frame by the stagger, not drawn
       static constexpr uint8_t FLAG_NO_BLEND     = 1 << 1;
       static constexpr uint8_t FLAG_BLEND_WARNED = 1 << 2;
+      // View culling (renderer/culling.h): the model was outside the view when last drawn, so update() advances its
+      // clip but does not rebuild its bone matrices; FLAG_SKEL_STALE marks them out of date until it is drawn or read
+      static constexpr uint8_t FLAG_OUT_OF_VIEW  = 1 << 3;
+      static constexpr uint8_t FLAG_SKEL_STALE   = 1 << 4;
 
       static constexpr uint8_t ATTACHED_NONE  = 0;
       static constexpr uint8_t ATTACHED_MAIN  = 1;
@@ -114,8 +118,15 @@ namespace P64::Comp
       const T3DModel* getModel() const {
         return model;
       }
+      // The main skeleton, its bone matrices up to date: a model outside the view leaves them until something
+      // reads them (bone positions) or it is drawn again
       const T3DSkeleton& getSkelMain() const {
+        if(flags & FLAG_SKEL_STALE) const_cast<AnimModel*>(this)->refreshSkeleton();
         return skelMain;
+      }
+      void refreshSkeleton() {
+        t3d_skeleton_update(&skelMain);
+        flags &= ~FLAG_SKEL_STALE;
       }
       // nullptr when the model has no blend skeletons ('Blend Skeletons' off)
       const T3DSkeleton* getSkelAnim() const {

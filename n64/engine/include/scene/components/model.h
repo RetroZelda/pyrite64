@@ -25,6 +25,7 @@ namespace P64::Comp
     RingMat4FP matFP{};
     float vertexScale{1.0f};
     uint32_t layerRef{0};
+    void *cullParts{nullptr}; // per-part blocks and boxes for view culling, shared by every model of the asset (renderer/culling.h)
     uint16_t assetIdx{0}; // the acquired asset, released again on delete
     uint8_t flags{0};
     uint8_t meshIdxCount{0};

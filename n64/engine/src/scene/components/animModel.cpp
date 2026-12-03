@@ -19,6 +19,7 @@
 
 #include "lib/animController.h"
 #include "lib/logger.h"
+#include "renderer/culling.h"
 
 namespace
 {
@@ -278,7 +279,12 @@ namespace P64::Comp
       t3d_anim_update(&data->anims[data->animIdxMain], dt);
     }
 
-    t3d_skeleton_update(&data->skelMain);
+    // outside the view when last drawn: the clip runs on (events, timing), the bone matrices wait (getSkelMain)
+    if(P64_CULL_ANIMATED && (data->flags & FLAG_OUT_OF_VIEW)) {
+      data->flags |= FLAG_SKEL_STALE;
+    } else {
+      data->refreshSkeleton();
+    }
 
     // Fork: event graph, MainFinished when a non-looping main animation stops
     const bool playing = data->anims[data->animIdxMain].isPlaying != 0;
@@ -340,6 +346,15 @@ namespace P64::Comp
       // animation was not updated this frame by request, so lets not even bother drawing it.
       return;
     }
+#if P64_CULL_ANIMATED
+    // outside the view (near to far plane; the bind-pose box grown, as a clip moves the limbs outside it): not drawn
+    if(!Renderer::Culling::sphereVisible(obj, data->model, data->vertexScale, Renderer::Culling::ANIMATED_GROW)) {
+      data->flags |= FLAG_OUT_OF_VIEW;
+      return;
+    }
+    data->flags &= ~FLAG_OUT_OF_VIEW;
+    if(data->flags & FLAG_SKEL_STALE) data->refreshSkeleton();   // back in view: bring the bones up to date
+#endif
     auto mat = data->matFP.getNext();
     Renderer::fillModelMatrixFP(mat, obj.scale, obj.rot, obj.pos, data->vertexScale);
 
