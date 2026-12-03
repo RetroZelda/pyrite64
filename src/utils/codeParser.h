@@ -35,6 +35,9 @@ namespace Utils::CPP
     std::optional<float> max{};
     bool slider{false};
     std::string group{};
+    // Fork: project lists. The list named by [[P64::List("name")]] on an integer field, or empty.
+    // The field's value is an entry's name (empty: none), built as the entry's number.
+    std::string list{};
 
     [[nodiscard]] bool isNumeric() const {
       return type == DataType::u8 || type == DataType::s8 || type == DataType::u16 ||

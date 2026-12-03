@@ -9,6 +9,7 @@
 #include <thread>
 #include <algorithm>
 #include "../utils/fs.h"
+#include "../project/lists/projectLists.h"
 #include "../utils/logger.h"
 #include "../utils/proc.h"
 #include "../utils/string.h"
@@ -41,6 +42,20 @@ namespace
     // must be last: (@TODO: handle prefab referencing prefab, [not in the editor yet])
     {Build::buildPrefabAssets,  "Prefab"},
   });
+
+  // Fork: project lists (E1 in the binder plan of 3 December 2026). Reads lists/*.yaml for the script
+  // fields that pick from them, and writes src/p64/lists.h. A list that cannot be read stops the build.
+  bool buildLists(Project::Project &project, Build::SceneCtx &ctx)
+  {
+    ctx.lists = Project::Lists::loadAll(project.getPath());
+    auto errors = Project::Lists::checkAll(ctx.lists);
+    for(const auto &error : errors) {
+      Utils::Logger::log("Lists: " + error, Utils::Logger::LEVEL_ERROR);
+    }
+    fs::create_directories(fs::path{project.getPath()} / "src" / "p64");
+    Utils::FS::saveTextFileIfChanged(project.getPath() + "/src/p64/lists.h", Project::Lists::generateHeader(ctx.lists));
+    return errors.empty();
+  }
 }
 
 void Build::SceneCtx::addAsset(const Project::AssetManagerEntry &entry)
@@ -185,6 +200,11 @@ bool Build::buildProject(const std::string &configPath)
   std::string userCodeRules = "";
   for (const auto &dir : userDirs) {
     userCodeRules += "src += $(wildcard src/user/" + dir + "/*.cpp)\n";
+  }
+
+  if(!buildLists(project, sceneCtx)) {
+    Utils::Logger::log("Lists build failed!", Utils::Logger::LEVEL_ERROR);
+    return false;
   }
 
   if(!buildNodeGraphAssets(project, sceneCtx)) {

@@ -45,10 +45,17 @@ namespace P64::Debug
   {
     typedef void (*DrawFunc)();
 
+    /** Rows shown at once when visibleRows is 0: the space between the CPU bar and the RAM bar. */
+    static constexpr uint8_t DEFAULT_ROWS = 20;
+
     std::vector<MenuItem> items{};
     DrawFunc onDraw{nullptr};
     uint32_t currIndex{0};
     Menu *activSubMenu{nullptr};
+    /** First item drawn. A page longer than its window scrolls to keep the cursor in view. */
+    uint32_t scrollTop{0};
+    /** How many rows the page shows (0: DEFAULT_ROWS). Lower it for a page whose onDraw uses the space below. */
+    uint8_t visibleRows{0};
 
     void update();
     void draw();

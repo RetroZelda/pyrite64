@@ -10,6 +10,7 @@
 #include "../utils/toolchain.h"
 #include "../project/events/eventRules.h"
 #include "../project/locale/localization.h"
+#include "../project/lists/projectLists.h"
 
 namespace Project { class Project; class Scene; class Object; struct AssetManagerEntry; }
 
@@ -69,6 +70,10 @@ namespace Build
 
     // Fork: localization. Keys of LocText fields, written by the scenes and prefabs built so far.
     Project::Loc::Uses locUses{};
+
+    // Fork: project lists. The project's lists/*.yaml, read once at the start of the build; script
+    // fields marked [[P64::List("name")]] in scenes, prefabs and dialog trees are built from them.
+    std::vector<Project::Lists::List> lists{};
 
     void addAsset(const Project::AssetManagerEntry &entry);
   };

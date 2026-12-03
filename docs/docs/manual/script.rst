@@ -10,6 +10,7 @@ Scripting
 
   script/intro
   script/objScript
+  script/lists
   script/nodeGraph
   script/nodeGraphCustom
   script/editorScript

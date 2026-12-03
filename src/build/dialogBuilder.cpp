@@ -57,6 +57,14 @@ namespace
     for(const auto &field : script->params.fields) {
       auto it = args.find(field.name);
       std::string val = it == args.end() ? std::string{} : it->second;
+      // Fork: project lists. The entry's name, built as its number (no entry: the type's largest number).
+      if(!field.list.empty()) {
+        bool isSigned = field.type == Utils::DataType::s8 || field.type == Utils::DataType::s16 || field.type == Utils::DataType::s32;
+        auto listVal = Project::Lists::resolveField(ctx.lists, field.list, val, field.dataSize, isSigned);
+        if(!listVal.error.empty()) { error = "'" + field.name + "': " + listVal.error; return false; }
+        f.writeAs(listVal.text, field.type);
+        continue;
+      }
       if(val.empty()) val = field.defaultValue;
       if(val.empty() && field.type != Utils::DataType::string) val = "0"; // an empty text stays empty
       try {

@@ -58,6 +58,13 @@
 * The flags byte of the component's build data carries it (`AnimModel::FLAG_NO_BLEND`); the other bits are run-time state
 * Model (Animated) remembers which skeleton each clip is attached to. Selecting a clip that is already attached to that skeleton only rewinds it: `t3d_anim_attach` primes every channel with keyframes read from ROM, about 10 ms for a big clip on the N64, and every clip change used to pay it. Game code that calls `t3d_anim_attach` itself after `setMainAnim()` pays it twice, so it should not
 
+### Project lists, debug menu scrolling, debug values kept by the game (Kentucky Castle's binder plan, E1 to E3)
+* **Project lists:** YAML files in a project's `lists/` folder, each a map of sections holding names, or one-line maps with an `id`. The order is each entry's number. The build writes `src/p64/lists.h`: per list a namespace under `P64::User` (`story_flags` gives `StoryFlag`) with a constant per entry, `COUNT`, `BYTES`, a `FINGERPRINT` of the names in order, `NAMES` and `SECTIONS`. See Scripting, Project Lists
+* `[[P64::List("name")]]` on an integer script field: the inspector and a dialog tree's condition nodes pick an entry from the list, the scene stores its name, and the build writes its number. No entry picked builds as the type's largest number. A name the list does not have stops the build, naming the object and the field
+* The editor reads a small part of YAML, written for these lists (`src/project/lists/projectLists.cpp`), and stops the build on anything else with the file and line. `tests/lists.cpp`
+* **Debug menu:** a page longer than its window (20 rows) scrolls with the cursor and shows how many rows are above and below. Holding D-up or D-down repeats, as left and right do. `Menu::visibleRows` sets a shorter window
+* **Debug values (tweakables):** their save and load are compiled whatever the engine's own defines (the engine is built without the game's `DEBUG_MENU_ENABLED`, so they did nothing before). `TweakableVars::setStorage()` lets the game keep the values where its own save layout has room for them (SRAM, say), as one block: saved when the overlay closes, loaded when it opens. Without it they go to the EEPROM offset given to `enableAutomaticSaveVariables()`, as before, now written in one go. `serialize()` and `deserialize()` give the block
+
 ### CPU overlay
 * The component and script **Update** rows include `fixedUpdate` time (it was not measured, so a script's physics-step work, such as AI probes and steering, did not show)
 

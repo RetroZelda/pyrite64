@@ -553,6 +553,25 @@ namespace
         }
       }
 
+      // Fork: project lists. [[P64::List("story_flags")]] on an integer field picks an entry of the
+      // project's lists/story_flags.yaml by its name: the scene keeps the name, the build writes the
+      // entry's number. It replaces an enum and bounds, and the field starts with no entry picked.
+      if (auto listAttr = field.attr.find("P64::List"); listAttr != field.attr.end()) {
+        std::string listName = trim(listAttr->second);
+        if (!isUnsigned && !isSigned) {
+          Logger::log("Script field " + field.name + ": P64::List needs an integer field (uint8_t to int32_t)", Logger::LEVEL_WARN);
+        } else if (listName.empty()) {
+          Logger::log("Script field " + field.name + ": P64::List needs a list's name, as in P64::List(\"story_flags\")", Logger::LEVEL_WARN);
+        } else {
+          field.list = listName;
+          field.defaultValue.clear();
+          field.enumValues.clear();
+          field.min.reset();
+          field.max.reset();
+          field.slider = false;
+        }
+      }
+
       // Normalize bool defaults ("true"/"1"/empty) into "0"/"1".
       if (field.type == DataType::BOOL) {
         auto def = trim(field.defaultValue);

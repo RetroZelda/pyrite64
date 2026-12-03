@@ -216,6 +216,7 @@ add_executable(pyrite64 src/main.cpp
         src/build/dialogBuilder.cpp
         src/project/dialog/dialogTree.cpp
         src/project/dialog/speakers.cpp
+        src/project/lists/projectLists.cpp
         src/project/locale/localization.cpp
         src/project/locale/locCompile.cpp
         src/project/locale/locMeasure.cpp
@@ -359,6 +360,7 @@ add_executable(pyrite64 src/main.cpp
         src/editor/pages/parts/toolchainOverlay.cpp
         src/utils/toolchain.cpp
         src/editor/imgui/notification.cpp
+        src/editor/imgui/listPicker.cpp
         src/utils/ringBuffer.h
         src/utils/time.cpp
         src/utils/network.cpp
@@ -437,6 +439,7 @@ if(PYRITE64_BUILD_TESTS)
         tests/interactions.cpp
         tests/locale.cpp
         tests/dialog.cpp
+        tests/lists.cpp
         tests/meshBvhRay.cpp
         src/utils/codeParser.cpp
         src/utils/logger.cpp
@@ -452,6 +455,7 @@ if(PYRITE64_BUILD_TESTS)
         src/project/dialog/dialogTree.cpp
         src/project/locale/localization.cpp
         src/project/locale/locCompile.cpp
+        src/project/lists/projectLists.cpp
     )
     # n64/engine: the event bus core is engine code written to also compile on the host
     target_include_directories(pyrite64_tests PRIVATE src vendored/doctest vendored/glm vendored/SHA256/include

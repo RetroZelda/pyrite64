@@ -98,4 +98,28 @@ TEST_SUITE("parseDataStruct (fork)")
     CHECK(s.fields[2].attr.at("P64::Name") == "Mode");
     CHECK(s.fields[2].enumValues == EnumValues{{0, "A"}, {1, "B"}});
   }
+
+  TEST_CASE("list attribute (project lists)")
+  {
+    Utils::Logger::clear();
+    auto s = parseData(R"(
+      [[P64::Name("Flag"), P64::List("story_flags")]] uint16_t flag = 3;
+      [[P64::List(" cards ")]] uint8_t card;
+      [[P64::List("story_flags")]] float notInteger;
+      [[P64::List("")]] uint8_t noName;
+      [[P64::List("kinds"), P64::Enum("0=A, 1=B"), P64::Range(0, 9)]] int8_t both;
+    )");
+    REQUIRE(s.fields.size() == 5);
+    CHECK(s.fields[0].list == "story_flags");
+    CHECK(s.fields[0].defaultValue.empty()); // a list field starts with no entry picked
+    CHECK(s.fields[1].list == "cards");
+    CHECK(s.fields[2].list.empty());
+    CHECK(logContains("P64::List needs an integer field"));
+    CHECK(s.fields[3].list.empty());
+    CHECK(logContains("P64::List needs a list's name"));
+    CHECK(s.fields[4].list == "kinds");   // a list replaces an enum and bounds
+    CHECK(s.fields[4].enumValues.empty());
+    CHECK_FALSE(s.fields[4].min.has_value());
+    CHECK_FALSE(s.fields[4].slider);
+  }
 }

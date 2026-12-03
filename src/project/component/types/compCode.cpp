@@ -15,6 +15,8 @@
 #include "../../../utils/meshGen.h"
 #include "../../../editor/pages/parts/viewport3D.h"
 #include "../../locale/locProject.h" // Fork: localization
+#include "../../lists/projectLists.h" // Fork: project lists
+#include "../../../editor/imgui/listPicker.h"
 #include "../../../../n64/engine/include/text/locId.h"
 #include <algorithm>
 #include <cctype>
@@ -320,6 +322,20 @@ namespace Project::Component::Code
       if (prop.name.empty()) prop = PropString{field.name, std::string{}};
       // not prop.resolve(): an override of another property with the same name is not this arg's value
       std::string val = resolveArg(obj, prop);
+
+      // Fork: project lists. The entry's name, built as its number (no entry: the type's largest number).
+      if (!field.list.empty()) {
+        bool isSigned = field.type == Utils::DataType::s8 || field.type == Utils::DataType::s16 || field.type == Utils::DataType::s32;
+        auto listVal = ::Project::Lists::resolveField(ctx.lists, field.list, val, field.dataSize, isSigned);
+        if (!listVal.error.empty()) {
+          std::string error = ctx.eventWhere + ": " + obj.name + ": " + script->getName() + "." + field.name + ": " + listVal.error;
+          Utils::Logger::log(error, Utils::Logger::LEVEL_ERROR);
+          throw std::runtime_error(error);
+        }
+        ctx.fileObj.writeAs(listVal.text, field.type);
+        continue;
+      }
+
       if (val.empty())val = field.defaultValue;
       // Fork: an empty text field stays empty (it was written as "0")
       if (val.empty() && field.type != Utils::DataType::string)val = "0";
@@ -669,6 +685,11 @@ namespace Project::Component::Code
                 return true;
               }
               return false;
+            });
+          } else if(!field.list.empty()) {
+            // Fork: project lists. An entry of lists/<list>.yaml, kept by its name.
+            drawArg([&](std::string *val) -> bool {
+              return Editor::listPicker("##list", field.list, *val);
             });
           } else if(!field.enumValues.empty()) {
             drawArg([&](std::string *val) -> bool {

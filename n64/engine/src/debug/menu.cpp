@@ -10,6 +10,17 @@ namespace
   int holdFrames = 0;
   enum class HoldDir { NONE, LEFT, RIGHT };
   HoldDir holdDir = HoldDir::NONE;
+
+  // Holding D-up or D-down repeats after a delay, as left and right do, without wrapping around the ends.
+  // Only the D-pad: games read every other button, the C buttons too, while the overlay is open.
+  constexpr int MOVE_REPEAT_DELAY = 20;
+  constexpr int MOVE_REPEAT_STEP = 2;
+  int moveHoldFrames = 0;
+  int moveHoldDir = 0; // -1 up, 1 down, 0 none
+
+  uint32_t rowsOf(const P64::Debug::Menu &menu) {
+    return menu.visibleRows ? menu.visibleRows : P64::Debug::Menu::DEFAULT_ROWS;
+  }
 }
 
 void P64::Debug::Menu::update()
@@ -17,17 +28,33 @@ void P64::Debug::Menu::update()
   if(activSubMenu) {
     return activSubMenu->update();
   }
+  if(items.empty())return;
 
   auto btn = joypad_get_buttons_pressed(JOYPAD_PORT_1);
   auto held = joypad_get_buttons_held(JOYPAD_PORT_1);
+  uint32_t last = items.size() - 1;
+  if(currIndex > last)currIndex = 0;
 
-  if(btn.d_up && !held.l)
-  {
-    if(currIndex == 0)currIndex = items.size() - 1;
-    else --currIndex;
+  // A press moves one row and wraps around; L + D-up opens and closes the overlay, so it is not a move.
+  if(btn.d_up && !held.l) {
+    currIndex = (currIndex == 0) ? last : currIndex - 1;
+    moveHoldDir = -1;
+    moveHoldFrames = 0;
+  } else if(btn.d_down) {
+    currIndex = (currIndex == last) ? 0 : currIndex + 1;
+    moveHoldDir = 1;
+    moveHoldFrames = 0;
+  } else if((moveHoldDir < 0 && held.d_up && !held.l) || (moveHoldDir > 0 && held.d_down)) {
+    ++moveHoldFrames;
+    if(moveHoldFrames > MOVE_REPEAT_DELAY && ((moveHoldFrames - MOVE_REPEAT_DELAY) % MOVE_REPEAT_STEP) == 0) {
+      if(moveHoldDir < 0 && currIndex > 0)--currIndex;
+      if(moveHoldDir > 0 && currIndex < last)++currIndex;
+    }
+  } else {
+    moveHoldDir = 0;
+    moveHoldFrames = 0;
   }
-  if(btn.d_down)++currIndex;
-  if(currIndex > items.size() - 1)currIndex = 0;
+
 
   // --- Hold logic for left/right ---
   bool left = held.d_left;
@@ -107,10 +134,28 @@ void P64::Debug::Menu::draw()
   uint16_t posX = 24;
   uint16_t posY = 30;
 
+  // The window of rows shown follows the cursor.
+  uint32_t rows = rowsOf(*this);
+  uint32_t count = items.size();
+  uint32_t maxTop = count > rows ? count - rows : 0;
+  if(currIndex < scrollTop)scrollTop = currIndex;
+  if(currIndex >= scrollTop + rows)scrollTop = currIndex - rows + 1;
+  if(scrollTop > maxTop)scrollTop = maxTop;
+  uint32_t end = scrollTop + rows < count ? scrollTop + rows : count;
+
+  // How many rows are out of view, at the right end of the first and the last row shown
+  if(scrollTop > 0 || end < count) {
+    Debug::setColor({0xBB, 0xBB, 0xBB, 0xFF});
+    if(scrollTop > 0)Debug::printf(posX + 240, posY, "^%lu", scrollTop);
+    if(end < count)Debug::printf(posX + 240, posY + 9 * (end - scrollTop - 1), "v%lu", count - end);
+    Debug::setColor();
+  }
+
   // Menu
-  for(auto &item : items)
+  for(uint32_t i = scrollTop; i < end; ++i)
   {
-    bool isSel = currIndex == (uint32_t)(&item - &items[0]);
+    auto &item = items[i];
+    bool isSel = currIndex == i;
     if(isSel) {
       Debug::setBgColor({0, 0, 0x55, 0xFF});
       Debug::print(posX, posY, DEBUG_CHAR_ARROW);

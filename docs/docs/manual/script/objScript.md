@@ -253,6 +253,22 @@ enum SplineMode : uint8_t { AUTO = 0, LOOP = 1, PING_PONG = 2, ONCE = 3 };
 if(data->splineMode == SplineMode::ONCE) { /* stop at the end */ }
 ```
 
+### List Attribute
+
+For integer members you can add a `P64::List` attribute to pick an entry of one of the project's lists,
+the YAML files in its `lists/` folder, by name:
+
+```cpp
+P64_DATA(
+  [[P64::Name("Flag"), P64::List("story_flags")]]
+  uint16_t flag;
+);
+```
+
+The scene keeps the entry's name and the build writes its number, so reordering a list does not break a scene.
+A field with no entry picked builds as the largest number its type holds.
+See [Project Lists](lists.md) for the files, the generated header and the rules.
+
 ### Group Attribute
 
 Members can be grouped into collapsible sections in the editor with `P64::Group`.\

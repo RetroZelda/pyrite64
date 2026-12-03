@@ -83,11 +83,9 @@ void P64::Debug::Overlay::toggle()
 {
   isVisible = !isVisible;
 
-  int32_t saveOffset = Debug::TweakableVars::getAutomaticSaveOffset();
-  if(saveOffset >= 0)
-  {
-    (isVisible ? Debug::TweakableVars::loadVariables : Debug::TweakableVars::saveVariables)(saveOffset);
-  }
+  // To the game's storage if it set one, otherwise to the EEPROM if automatic saving is on
+  if(isVisible)Debug::TweakableVars::loadFromStorage();
+  else Debug::TweakableVars::saveToStorage();
 }
 
 namespace fs = std::filesystem;

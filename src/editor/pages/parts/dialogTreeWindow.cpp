@@ -17,6 +17,7 @@
 #include "ImNodeFlow.h"
 
 #include "../../../context.h"
+#include "../../imgui/listPicker.h"
 #include "../../imgui/theme.h"
 #include "../../imgui/notification.h"
 #include "../../../project/project.h"
@@ -377,6 +378,11 @@ namespace Editor
             if(label.size() > 1 && label.front() == '"') label = label.substr(1, label.size() - 2);
             auto &val = data.args[field.name];
             ImGui::SetNextItemWidth(w * 0.5f);
+            if(!field.list.empty()) {
+              // Fork: project lists. An entry of lists/<list>.yaml, kept by its name.
+              Editor::listPicker(("##" + field.name).c_str(), field.list, val, label.c_str());
+              continue;
+            }
             ImGui::InputTextWithHint(("##" + field.name).c_str(), field.defaultValue.c_str(), &val);
             ImGui::SameLine();
             ImGui::TextUnformatted(label.c_str());

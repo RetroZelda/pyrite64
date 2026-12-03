@@ -76,6 +76,54 @@ namespace P64::Debug::TweakableVars
     void buildMenu(const char* rootMenuName);
 
     /**
+     * @brief Where the variables are kept while the console is off, supplied by the game.
+     *
+     * The variables are saved as one block of bytes when the debug overlay closes and loaded
+     * when it opens. By default that block goes nowhere, unless enableAutomaticSaveVariables()
+     * places it in the EEPROM. A game with its own save layout (SRAM, or EEPROM space it manages)
+     * supplies both functions here instead, and then decides where the block lives.
+     */
+    struct Storage
+    {
+        /** Keep 'size' bytes. Returns false if they could not be kept. */
+        bool (*save)(const void* data, uint32_t size){nullptr};
+        /** Copy the kept block into 'data', at most 'maxSize' bytes. Returns how many were copied, 0 if none are kept. */
+        uint32_t (*load)(void* data, uint32_t maxSize){nullptr};
+    };
+
+    /**
+     * @brief Sends the variables to the game's storage instead of the EEPROM. Pass {} to remove it.
+     */
+    void setStorage(const Storage& storage);
+
+    /**
+     * @brief Saves the variables to the game's storage if one is set, otherwise to the EEPROM if
+     * automatic saving is enabled. The overlay calls this when it closes.
+     * @return bytes saved, 0 if nothing was saved
+     */
+    int32_t saveToStorage();
+
+    /**
+     * @brief Loads the variables from the game's storage if one is set, otherwise from the EEPROM if
+     * automatic saving is enabled. The overlay calls this when it opens.
+     * @return bytes read, or -1 if nothing usable was kept
+     */
+    int32_t loadFromStorage();
+
+    /**
+     * @brief Writes every registered variable into 'out' as one block (the format saved to EEPROM).
+     * @return bytes written, or 0 if 'maxSize' is too small (see getVariableSaveByteSize)
+     */
+    uint32_t serialize(void* out, uint32_t maxSize);
+
+    /**
+     * @brief Reads a block made by serialize() back into the registered variables.
+     * Variables the block does not name keep their values.
+     * @return bytes read, or -1 if the block is not one serialize() made
+     */
+    int32_t deserialize(const void* data, uint32_t size);
+
+    /**
      * @brief Enable or disable automatic saving of the variables to eeprom
      */
     int32_t enableAutomaticSaveVariables(bool enable, size_t desiredOffset);
@@ -86,7 +134,7 @@ namespace P64::Debug::TweakableVars
     int32_t getAutomaticSaveOffset();
 
     /**
-     * @brief Get the number of bytes that the variables will consume in eeprom
+     * @brief Get the number of bytes the variables take when saved
      */
     int32_t getVariableSaveByteSize();
 
