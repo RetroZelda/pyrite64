@@ -65,6 +65,13 @@
 * **Debug menu:** a page longer than its window (20 rows) scrolls with the cursor and shows how many rows are above and below. Holding D-up or D-down repeats, as left and right do. `Menu::visibleRows` sets a shorter window
 * **Debug values (tweakables):** their save and load are compiled whatever the engine's own defines (the engine is built without the game's `DEBUG_MENU_ENABLED`, so they did nothing before). `TweakableVars::setStorage()` lets the game keep the values where its own save layout has room for them (SRAM, say), as one block: saved when the overlay closes, loaded when it opens. Without it they go to the EEPROM offset given to `enableAutomaticSaveVariables()`, as before, now written in one go. `serialize()` and `deserialize()` give the block
 
+### Pause and the frozen frame (Kentucky Castle's binder plan, E4 and E5)
+* `Scene::setPaused()`, `isPaused()`: while paused the scene still polls the controllers, plays audio, calls the global update hook, delivers events and draws; it stops the physics clock (no catch-up steps on resume), fixed updates, object updates, animation, particles and cameras, and spawns wait for the resume. The lights of the last frame stay. See Scripting, Pausing and the Frozen Frame
+* `RenderPipelineDefault::freezeFrame()`, `setFrozenBlur(amount, dim)`, `releaseFrame()`: keeps the scene's last picture without its 2D, held out of the swap chain, with a blurred copy made on the RDP in the z-buffer (no new memory); no camera is drawn while frozen, and the 2D layers and the debug overlay are drawn over it. `RenderPipeline::drawsScene()`
+* `VI::SwapChain::holdFrame()`, `releaseFrame()`: a framebuffer kept out of the rotation; `drain()` gives it back before a scene change
+* The physics clock now runs on in the fixed-step part of `Scene::update` (no change while running)
+* `n64/tests/test_pause`: ten checks in the emulator (`run.sh`), and the RDP's time on a console
+
 ### CPU overlay
 * The component and script **Update** rows include `fixedUpdate` time (it was not measured, so a script's physics-step work, such as AI probes and steering, did not show)
 

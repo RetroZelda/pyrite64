@@ -175,8 +175,8 @@ P64::Scene::~Scene()
 
 void P64::Scene::update(float deltaTime)
 {
-  accumulator_ticks += TICKS_FROM_US((uint32_t)(deltaTime * 1000000.0f));
-  
+  // Fork: the physics clock moved down to the fixed loop, so a pause made in the update hook counts at once
+
   joypad_poll();
 
   // reset metrics
@@ -187,6 +187,9 @@ void P64::Scene::update(float deltaTime)
 
   AudioManager::update();
 
+  // Fork: the Light components add the lights again in their update, which does not run while paused: then
+  // the lights stay as they were (else the frozen frame, drawn in the frame that pauses, is drawn unlit)
+  const Lighting lightingLast = lighting;
   lighting.reset();
 
   camMain = cameras.empty() ? nullptr : cameras[0];
@@ -197,11 +200,16 @@ void P64::Scene::update(float deltaTime)
   
   ticksGlobalUpdate = get_user_ticks();
   GlobalScript::callHooks(GlobalScript::HookType::SCENE_UPDATE);
-  AnimController::update(deltaTime);
-  EmitterManager::update(deltaTime);
+  // Fork: the pause switch (setPaused): each step below looks at it when it comes, so a switch made in the
+  // hook, or by an event delivered further down, counts from there on
+  if(!paused) {
+    AnimController::update(deltaTime);
+    EmitterManager::update(deltaTime);
+  }
   ticksGlobalUpdate = get_user_ticks() - ticksGlobalUpdate;
 
-  for(auto data : objectsToAdd) {
+  // spawns wait while paused
+  if(!paused)for(auto data : objectsToAdd) {
     auto *objPtr = (uint8_t*)data.prefabData;
     for(uint16_t i = 0; i < data.count; ++i) {
       loadObject(objPtr, [&, i](Object &obj)
@@ -241,8 +249,10 @@ void P64::Scene::update(float deltaTime)
     }
   }
 
-  runPendingComponentInit();
-  objectsToAdd.clear();
+  if(!paused) {
+    runPendingComponentInit();
+    objectsToAdd.clear();
+  }
 
   // transition active/inactive state of objects
   //auto t = get_ticks();
@@ -263,6 +273,8 @@ void P64::Scene::update(float deltaTime)
   uint16_t physicsTickRate = conf.physicsTickRate > 0 ? conf.physicsTickRate : 50;
   float fixedDeltaTime = 1.0f / static_cast<float>(physicsTickRate);
   uint32_t fixedDeltaTimeTicks = TICKS_FROM_US((uint32_t)(fixedDeltaTime * SEC_TO_USEC));
+  // Fork: the physics clock stands still while paused (it ran on before: resuming replayed up to 5 steps)
+  if(!paused)accumulator_ticks += TICKS_FROM_US((uint32_t)(deltaTime * SEC_TO_USEC));
   // Safety Clamp
   if (accumulator_ticks > fixedDeltaTimeTicks * MAX_PHYSICS_STEPS)
   {
@@ -272,7 +284,7 @@ void P64::Scene::update(float deltaTime)
   // work of scripts, e.g. AI floor probes and steering, was invisible before); cleared here, before the steps
   ticksComponents.clear();
   ticksScripts.clear();
-  while (accumulator_ticks >= fixedDeltaTimeTicks)
+  while (!paused && accumulator_ticks >= fixedDeltaTimeTicks)
   {
     for(auto obj : objects)
     {
@@ -308,7 +320,8 @@ void P64::Scene::update(float deltaTime)
 
   uint64_t componentTicksStart, componentTicksEnd;
   ticksActorUpdate = get_ticks();
-  for(auto obj : objects)
+  if(paused)lighting = lightingLast;
+  else for(auto obj : objects)
   {
     if(!obj->isEnabled() || obj->isPendingRemove()) continue;
 
@@ -339,7 +352,7 @@ void P64::Scene::update(float deltaTime)
     }
   }
 
-  for(auto &cam : cameras) {
+  if(!paused)for(auto &cam : cameras) {
     cam->update(deltaTime);
   }
 
@@ -374,8 +387,9 @@ void P64::Scene::draw([[maybe_unused]] float deltaTime)
   renderPipeline->beginFrame();
 
   // 3D Pass, for every active camera
+  // Fork: none while the pipeline's frozen frame stands in for the scene (RenderPipelineDefault::freezeFrame)
   uint64_t componentTicksStart, componentTicksEnd;
-  for(auto &cam : cameras)
+  if(renderPipeline->drawsScene())for(auto &cam : cameras)
   {
     // cameras targeting a surface render into it instead of the framebuffer,
     // with no target set (or its owner deleted) the camera renders nothing

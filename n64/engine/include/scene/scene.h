@@ -122,6 +122,7 @@ namespace P64
       IdTable<Object> idTable{};
 
       uint32_t accumulator_ticks{0};
+      bool paused{false}; // Fork: setPaused()
       std::vector<Object*> pendingObjDelete{};
 
       uint32_t eventQueueIdx{0};
@@ -179,6 +180,20 @@ namespace P64
 
       void update(float deltaTime);
       void draw(float deltaTime);
+
+      /**
+       * Fork: the pause switch. While paused the scene still polls the controllers, plays audio, calls the
+       * global scripts' update hook, delivers events (and old addressed messages), enables, disables and
+       * removes objects, and draws. It stops its physics clock (no time builds up: resuming does not catch
+       * up), fixed updates and physics, every object's update, animation, particles and cameras. Spawns
+       * wait in their queue until it resumes.
+       * Each step of an update looks at the switch when it comes: a switch made in the update hook counts
+       * for that frame already.
+       * The scene is still drawn: a pipeline's frozen frame (RenderPipelineDefault::freezeFrame) stands in
+       * for it, if the game wants one.
+       */
+      void setPaused(bool pause) { paused = pause; }
+      [[nodiscard]] bool isPaused() const { return paused; }
 
       [[nodiscard]] SceneConf& getConf() { return conf; }
       [[nodiscard]] uint16_t getId() const { return id; }

@@ -11,6 +11,7 @@ Scripting
   script/intro
   script/objScript
   script/lists
+  script/pause
   script/nodeGraph
   script/nodeGraphCustom
   script/editorScript

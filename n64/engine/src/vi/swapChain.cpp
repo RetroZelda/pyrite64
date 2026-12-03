@@ -30,6 +30,12 @@ namespace {
   volatile uint8_t blockNewFrame = false;
   constinit surface_t *frameBuffers = nullptr;
 
+  // Fork: a framebuffer kept out of the rotation (holdFrame), 0xFF for none. Once its pass is done its
+  // state is FB_HELD: not free, never queued for the VI.
+  constexpr uint8_t FB_NONE = 0xFF;
+  constexpr uint8_t FB_HELD = 0xFF - 2;
+  volatile uint8_t fbHeldIdx = FB_NONE;
+
   constinit uint64_t lastTicks{};
   constinit P64::RingBuffer<float, 6> lastDeltaTimes{};
   constinit float avgDeltaTime{};
@@ -70,8 +76,12 @@ namespace {
   void renderPassDone(uint32_t fbIndex)
   {
     disable_interrupts();
-    ++fbState[fbIndex];
-    fbIdxForVI.push(fbIndex);
+    if(fbIndex == fbHeldIdx) {
+      fbState[fbIndex] = FB_HELD; // Fork: held, the VI never sees it
+    } else {
+      ++fbState[fbIndex];
+      fbIdxForVI.push(fbIndex);
+    }
     blockNewFrame = false;
     enable_interrupts();
   }
@@ -148,7 +158,13 @@ void P64::VI::SwapChain::nextFrame()
   }
 
   uint32_t freeIdx = 0;
-  while(fbState[freeIdx])++freeIdx;
+  while(freeIdx < FB_COUNT && fbState[freeIdx])++freeIdx;
+  if(freeIdx == FB_COUNT) {
+    // Fork: only after the time-out above forced a buffer: take one the VI is not showing, never the held one
+    freeIdx = 0;
+    while(freeIdx == fbIdxVI || freeIdx == fbHeldIdx)++freeIdx;
+    fbState[freeIdx] = 0;
+  }
 
   uint64_t newTicks = get_ticks();
   uint64_t ticksDiff = newTicks - lastTicks;
@@ -177,6 +193,7 @@ void P64::VI::SwapChain::nextFrame()
 
 void P64::VI::SwapChain::drain() {
   rspq_wait();
+  releaseFrame(); // Fork: a held framebuffer goes back before its scene (and the buffers) go
   RSP_WAIT_LOOP(200) {
     // if only one buffer is not free (must be VI), we are done
     if(fbFreeCount == (FB_COUNT - 1))break;
@@ -209,4 +226,24 @@ void P64::VI::SwapChain::setFrameBuffers(surface_t buffers[3]) {
 
 surface_t *P64::VI::SwapChain::getFrameBuffer(uint32_t idx) {
   return &frameBuffers[idx];
+}
+
+void P64::VI::SwapChain::holdFrame(uint32_t fbIndex) {
+  assertf(fbHeldIdx == FB_NONE, "SwapChain: framebuffer %d is held already", fbHeldIdx);
+  assertf(fbIndex < FB_COUNT && fbState[fbIndex] == 0, "SwapChain: framebuffer %lu is not being drawn", fbIndex);
+  fbHeldIdx = fbIndex;
+}
+
+void P64::VI::SwapChain::releaseFrame() {
+  if(fbHeldIdx == FB_NONE)return;
+  // its pass may still be on the RDP: once done, renderPassDone marks it held
+  if(fbState[fbHeldIdx] != FB_HELD)rspq_wait();
+
+  disable_interrupts();
+  if(fbState[fbHeldIdx] == FB_HELD) {
+    fbState[fbHeldIdx] = 0;
+    fbFreeCount += 1;
+  }
+  fbHeldIdx = FB_NONE;
+  enable_interrupts();
 }
