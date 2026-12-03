@@ -106,7 +106,27 @@ namespace P64::Coll {
     const float d20 = fm_vec3_dot(&ap, &ab);
     const float d21 = fm_vec3_dot(&ap, &ac);
 
-    const float invDenom = 1.0f / (d00 * d11 - d01 * d01);
+    // A degenerate triangle (its corners on one line or one point) has no area to divide by: the FPU traps a
+    // division by zero. Its closest point is then the closest one on its edges.
+    const float denom = d00 * d11 - d01 * d01;
+    if(denom <= d00 * d11 * 1e-6f) {
+      auto onSegment = [&point](const fm_vec3_t &p0, const fm_vec3_t &p1) {
+        const fm_vec3_t seg = p1 - p0;
+        const fm_vec3_t rel = point - p0;
+        const float len2 = fm_vec3_dot(&seg, &seg);
+        const float t = len2 > FM_EPSILON ? clamp(fm_vec3_dot(&rel, &seg) / len2, 0.0f, 1.0f) : 0.0f;
+        return p0 + seg * t;
+      };
+      const fm_vec3_t pts[3] = { onSegment(a, b), onSegment(b, c), onSegment(a, c) };
+      fm_vec3_t best = pts[0];
+      float bestDist = fm_vec3_distance2(&best, &point);
+      for(int i = 1; i < 3; ++i) {
+        const float d = fm_vec3_distance2(&pts[i], &point);
+        if(d < bestDist) { bestDist = d; best = pts[i]; }
+      }
+      return best;
+    }
+    const float invDenom = 1.0f / denom;
     float v = (d11 * d20 - d01 * d21) * invDenom;
     float w = (d00 * d21 - d01 * d20) * invDenom;
     float u = 1.0f - v - w;
