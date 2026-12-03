@@ -202,6 +202,10 @@ namespace P64::Coll {
     fm_vec3_t acceleration_{};
     fm_vec3_t torqueAccumulator_{};
     fm_vec3_t previousStepPosition_{};
+    // How far the swept (CCD) test already moved the body this step, as a vector and as a fraction of the step's
+    // displacement: position integration then covers only the rest of the step (both reset by integratePosition)
+    fm_vec3_t sweptStepAdvance_{};
+    float sweptStepFraction_{0.0f};
     fm_quat_t previousStepRotation_{};
     fm_vec3_t previousStepScale_{};
     // Owner transform as last written by the physics->object sync. If the owner no longer matches (e.g. it got moved) 

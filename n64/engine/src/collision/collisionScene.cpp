@@ -981,7 +981,10 @@ namespace P64::Coll {
     meshCandidates.resize(meshColliders_.size());
 
     for(RigidBody *body : rigidBodies_) {
-      if(!body || !body->isEnabled_ || body->isSleeping_ || body->isKinematic_) continue;
+      if(!body) continue;
+      body->sweptStepAdvance_ = VEC3_ZERO;
+      body->sweptStepFraction_ = 0.0f;
+      if(!body->isEnabled_ || body->isSleeping_ || body->isKinematic_) continue;
 
       const float dt = fixedDt_ * body->timeScale_;
       if(dt <= 0.0f) continue;
@@ -991,7 +994,17 @@ namespace P64::Coll {
       const std::vector<Collider *> *ownerColliders = &body->attachedColliders_;
       if(ownerColliders->empty()) continue;
 
-      const fm_vec3_t halfExt = (body->worldAabb_.max - body->worldAabb_.min) * 0.5f;
+      // The sweep measures the body's solid colliders: a trigger volume (an interaction range, say) never stops it,
+      // and must not hide a small solid body inside its larger bounds
+      bool hasSolid = false;
+      AABB solidAabb{};
+      for(Collider *collider : *ownerColliders) {
+        if(!collider || collider->isTrigger_) continue;
+        solidAabb = hasSolid ? aabbUnion(solidAabb, collider->worldAabb_) : collider->worldAabb_;
+        hasSolid = true;
+      }
+      if(!hasSolid) continue;
+      const fm_vec3_t halfExt = (solidAabb.max - solidAabb.min) * 0.5f;
       const float dispAbs[3] = { fabsf(displacement.x), fabsf(displacement.y), fabsf(displacement.z) };
       const float extArr[3] = { halfExt.x, halfExt.y, halfExt.z };
 
@@ -1017,11 +1030,22 @@ namespace P64::Coll {
       const fm_vec3_t originalPos = body->position_;
       bool hit = false;
 
+      SweptProbe probe;
+      probe.displacement = displacement;
+      probe.halfExtent = halfExt;
+      probe.threshold = CCD_THRESHOLD;
+
       // Test at intermediate substep positions along the predicted trajectory.
       // k=0 is the current position (handled by normal detection afterwards).
-      for(int k = 1; k < substeps; ++k) {
+      // Only a surface the step closes on faster than the threshold matters (see SweptProbe). One the body was not
+      // touching at k=0 is a hit: the body stays at that substep, the regular pass finds the contact there, and position
+      // integration covers only the rest of the step. One it was already touching blocks the sweep: the body stays at
+      // k=0, where the regular pass and the solver hold it against that surface. The floor it runs on and a wall it
+      // slides along are not closed on that fast, and leave the sweep looking further.
+      for(int k = 1; k < substeps && !hit && !probe.blocked; ++k) {
         const float fraction = static_cast<float>(k) / static_cast<float>(substeps);
-        body->position_ = originalPos + (displacement * fraction);
+        probe.advance = displacement * fraction;
+        body->position_ = originalPos + probe.advance;
 
         // Sync this body's colliders at the substep position
         for(Collider *collider : *ownerColliders) {
@@ -1034,9 +1058,11 @@ namespace P64::Coll {
           }
         }
 
-        // Broadphase + narrowphase against other colliders
+        // Broadphase + narrowphase against other colliders and against mesh colliders: every candidate, as a blocked
+        // surface outweighs a hit on another
+        bool hitHere = false;
         for(Collider *collider : *ownerColliders) {
-          if(!collider || collider->isTrigger_) continue;
+          if(!collider || !collider->owner_ || collider->isTrigger_) continue;
 
           const int candidateCount = colliderAABBTree.queryBounds(
             collider->worldAabb_, candidates.data(),
@@ -1046,24 +1072,14 @@ namespace P64::Coll {
             void *data = colliderAABBTree.getNodeData(candidates[ci]);
             if(!data) continue;
             Collider *collB = static_cast<Collider *>(data);
-            if(!collB || collB == collider || !collB->owner_) continue;
+            if(!collB || collB == collider || !collB->owner_ || collB->isTrigger_) continue;
             if(collider->owner_ == collB->owner_) continue;
             if(!collider->readsCollider(collB) && !collB->readsCollider(collider)) continue;
 
             RigidBody *rbB = collB->rigidBody_;
-            if(collideDetectObjectToObject(collider, body, collB, rbB, false)) {
-              //debugf("CCD substep %d/%d: body %u hit body %u", k, substeps, collider->owner_->id, collB->owner_->id);
-              hit = true;
-              break;
-            }
+            if(collideDetectObjectToObject(collider, body, collB, rbB, false, &probe)) hitHere = true;
           }
-          if (hit) break;
-        }
-        if (hit) break;
 
-        // Broadphase + narrowphase against mesh colliders
-        for(Collider *collider : *ownerColliders) {
-          if(!collider || !collider->owner_) continue;
           const int meshCandidateCount = meshColliderAABBTree.queryBounds(
              collider->worldAabb_,
              meshCandidates.data(),
@@ -1074,15 +1090,15 @@ namespace P64::Coll {
             MeshCollider* mesh = static_cast<MeshCollider *>(data);
             if(!mesh || mesh->triangleCount_ <= 0) continue;
             if(!collider->readsMeshCollider(mesh) && !mesh->readsCollider(collider)) continue;
-            if(collideDetectObjectToMesh(collider, body, *mesh, false)) {
-              //debugf("CCD substep %d/%d: body %u hit mesh %u", k, substeps, collider->owner_->id, mesh->owner_ ? static_cast<unsigned>(mesh->owner_->id) : 0u);
-              hit = true;
-              break;
-            }
+            if(collideDetectObjectToMesh(collider, body, *mesh, false, &probe)) hitHere = true;
           }
-          if (hit) break;
         }
-        if (hit) break;
+
+        if(hitHere && !probe.blocked) {
+          hit = true;
+          body->sweptStepAdvance_ = probe.advance;
+          body->sweptStepFraction_ = fraction;
+        }
       }
 
       if (!hit) {

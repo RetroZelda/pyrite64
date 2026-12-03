@@ -311,9 +311,12 @@ namespace P64::Coll {
   void RigidBody::integratePosition(float fixedDt) {
     if(!isEnabled_ || isKinematic_ || isSleeping_) return;
 
-    float dt = fixedDt * timeScale_;
-    previousStepPosition_ = position_;
+    // a swept (CCD) hit already moved the body part of this step's way: integrate only the rest of the step
+    float dt = fixedDt * timeScale_ * (1.0f - sweptStepFraction_);
+    previousStepPosition_ = position_ - sweptStepAdvance_;
     position_ += (linearVelocity_ * dt);
+    sweptStepAdvance_ = VEC3_ZERO;
+    sweptStepFraction_ = 0.0f;
   }
 
   void RigidBody::integrateRotation(float fixedDt) {

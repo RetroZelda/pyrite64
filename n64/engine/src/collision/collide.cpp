@@ -25,6 +25,23 @@ namespace P64::Coll {
     float effectiveRadius{std::numeric_limits<float>::max()};
   };
 
+  /// @brief Swept (CCD) probe filter (see SweptProbe): whether a contact found where the probe moved collider A to is a hit,
+  /// one that stops the sweep there. A blocked contact sets probe.blocked instead. The contact's depth where the step
+  /// began is estimated along its normal from how far A moved since then: an upper bound, as the distance to a convex
+  /// shape grows at most that fast.
+  /// @param normal world-space contact normal, pointing from B to A
+  /// @param penetration deepest world-space penetration of the contact at the probe position
+  static bool isProbeHit(const fm_vec3_t &normal, float penetration, SweptProbe &probe) {
+    const float approach = -fm_vec3_dot(&normal, &probe.displacement);
+    const float extent = fabsf(normal.x) * probe.halfExtent.x + fabsf(normal.y) * probe.halfExtent.y + fabsf(normal.z) * probe.halfExtent.z;
+    if(approach <= probe.threshold * extent) return false;
+    if(penetration + fm_vec3_dot(&normal, &probe.advance) >= FM_EPSILON) {
+      probe.blocked = true;
+      return false;
+    }
+    return true;
+  }
+
   static fm_vec3_t makeSafeContactNormal(const fm_vec3_t &normal, const fm_vec3_t &contactA, const fm_vec3_t &contactB) {
     if(fm_vec3_len2(&normal) > FM_EPSILON * FM_EPSILON) {
       fm_vec3_t normalized;
@@ -1243,14 +1260,15 @@ namespace P64::Coll {
   /// starting effective and lets stacks settle and sleep.
   static bool collideDetectBoxBox(
     Collider *colliderA, RigidBody *rbA, Collider *colliderB, RigidBody *rbB,
-    bool aReadsB, bool bReadsA, bool recordConstraints) {
+    bool aReadsB, bool bReadsA, bool recordConstraints, SweptProbe *probe) {
 
     CollisionScene *scene = collisionSceneGetInstance();
 
     // Canonical cache-key order: keeps the SAT A/B roles (and therefore reference-face
     // selection and normal orientation) stable for a pair across frames regardless of
     // which collider the broadphase enumerates first.
-    if(shouldSwapColliderPairOrder(colliderA, colliderB)) {
+    const bool swapped = shouldSwapColliderPairOrder(colliderA, colliderB);
+    if(swapped) {
       std::swap(colliderA, colliderB);
       std::swap(rbA, rbB);
       std::swap(aReadsB, bReadsA);
@@ -1259,8 +1277,25 @@ namespace P64::Coll {
     const SatObb obbA{colliderA->worldCenter(), colliderA->rotationMatrix(), colliderA->worldBoxShape().halfSize};
     const SatObb obbB{colliderB->worldCenter(), colliderB->rotationMatrix(), colliderB->worldBoxShape().halfSize};
 
-    // Trigger pairs and probe queries (CCD substeps) only need a boolean overlap answer
     const bool isTriggerContact = colliderA->isTrigger() || colliderB->isTrigger();
+
+    // Swept (CCD) probe: only a contact the probed collider was not already touching at the start of the step counts
+    if(probe) {
+      if(isTriggerContact) return false;
+      EpaResult probeResults[BOX_BOX_MAX_CONTACTS];
+      const int probeCount = analyticalBoxBoxManifold(obbA, obbB, probeResults, BOX_BOX_MAX_CONTACTS);
+      if(probeCount <= 0) return false;
+      float deepest = probeResults[0].penetration;
+      for(int i = 1; i < probeCount; ++i) deepest = fmaxf(deepest, probeResults[i].penetration);
+      // the probed collider is the caller's A: after the swap it is B, and the normal points away from it
+      const fm_vec3_t towardProbed = swapped ? -probeResults[0].normal : probeResults[0].normal;
+      if(!isProbeHit(towardProbed, deepest, *probe)) return false;
+      if(aReadsB && rbA && rbA->isSleeping()) scene->wakeRigidBodyIsland(rbA);
+      if(bReadsA && rbB && rbB->isSleeping()) scene->wakeRigidBodyIsland(rbB);
+      return true;
+    }
+
+    // Trigger pairs and probe queries (CCD substeps) only need a boolean overlap answer
     if(isTriggerContact || !recordConstraints) {
       if(analyticalBoxBoxManifold(obbA, obbB, nullptr, 0) == 0) return false;
 
@@ -1315,11 +1350,13 @@ namespace P64::Coll {
   /// @param rigidBody Pointer to the rigid body associated with the collider, if any.
   /// @param mesh Reference to the mesh collider.
   /// @param triangleIndex Index of the triangle within the mesh to test against.
+  /// @param probe Swept (CCD) probes only: where along its step the probed body is (see SweptProbe).
   /// @return True if a collision is detected, false otherwise.
-  bool collideDetectObjectToTriangle(ColliderProxy *colliderProxyMeshSpace, RigidBody *rigidBody, const MeshCollider &mesh, int triangleIndex, bool recordConstraints) {
+  bool collideDetectObjectToTriangle(ColliderProxy *colliderProxyMeshSpace, RigidBody *rigidBody, const MeshCollider &mesh, int triangleIndex, bool recordConstraints, SweptProbe *probe) {
     if(rigidBody && !rigidBody->isEnabled()) return false;
 
     const bool isTriggerContact = colliderProxyMeshSpace->collider->isTrigger();
+    if(probe && isTriggerContact) return false; // a trigger never stops a sweep
     const bool colliderRespondsToMesh = colliderProxyMeshSpace->collider->readsMeshCollider(&mesh);
 
     Object *objectA = colliderProxyMeshSpace->collider->ownerObject();
@@ -1348,9 +1385,12 @@ namespace P64::Coll {
       EpaResult satResults[MAX_CONTACT_POINTS_PER_PAIR];
       int satCount = analyticalBoxTriangle(*colliderProxyMeshSpace, box, v0, v1, v2, satResults, MAX_CONTACT_POINTS_PER_PAIR);
       if(satCount > 0) {
+        float deepest = 0.0f;
         for(int i = 0; i < satCount; ++i) {
           mesh.localResultToWorld(satResults[i]);
+          deepest = fmaxf(deepest, satResults[i].penetration);
         }
+        if(probe && !isProbeHit(satResults[0].normal, deepest, *probe)) return false;
         if(recordConstraints) {
           collideCacheSatContactConstraint(
               rigidBody, colliderProxyMeshSpace->collider, objectA,
@@ -1374,6 +1414,7 @@ namespace P64::Coll {
 
       if(analyticalSphereTriangle(*colliderProxyMeshSpace, sphere, v0, v1, v2, tri.normal, sphereResult)) {
         mesh.localResultToWorld(sphereResult);
+        if(probe && !isProbeHit(sphereResult.normal, sphereResult.penetration, *probe)) return false;
 
         if(recordConstraints) {
           collideCacheContactConstraint(
@@ -1433,6 +1474,7 @@ namespace P64::Coll {
     if (epaSuccess)
     {
       mesh.localResultToWorld(epaResult);
+      if(probe && !isProbeHit(epaResult.normal, epaResult.penetration, *probe)) return false;
 
       if (recordConstraints) {
         collideCacheContactConstraint(
@@ -1452,7 +1494,7 @@ namespace P64::Coll {
   /// @param collider The collider to test against the mesh.
   /// @param rigidBody The rigid body associated with the collider.
   /// @param mesh The mesh collider to test against.
-  bool collideDetectObjectToMesh(Collider *collider, RigidBody *rigidBody, const MeshCollider &mesh, bool recordConstraints) {
+  bool collideDetectObjectToMesh(Collider *collider, RigidBody *rigidBody, const MeshCollider &mesh, bool recordConstraints, SweptProbe *probe) {
     if(rigidBody && !rigidBody->isEnabled()) return false;
 
     // Transform the collider's world AABB into the mesh's local space for tree query
@@ -1508,9 +1550,10 @@ namespace P64::Coll {
       // If there is a collision between the collider and the current triangle and the collider is a Trigger
       // we can skip the rest of the candidates since triggers just need to report that a collision happened
       // and don't need detailed contact information for each triangle.
-      if(collideDetectObjectToTriangle(&colliderInMeshSpace, rigidBody, mesh, triIndex, recordConstraints)) {
+      if(collideDetectObjectToTriangle(&colliderInMeshSpace, rigidBody, mesh, triIndex, recordConstraints, probe)) {
         detected = true;
-        if(collider->isTrigger() || !recordConstraints) return true;
+        // a swept probe looks at every triangle: one it is blocked by outweighs a hit on another
+        if(collider->isTrigger() || (!recordConstraints && !probe)) return true;
       }
     }
     return detected;
@@ -1522,7 +1565,7 @@ namespace P64::Coll {
   /// @param rbA The rigid body associated with the first collider.
   /// @param colliderB The second collider.
   /// @param rbB The rigid body associated with the second collider.
-  bool collideDetectObjectToObject(Collider *colliderA, RigidBody *rbA, Collider *colliderB, RigidBody *rbB, bool recordConstraints) {
+  bool collideDetectObjectToObject(Collider *colliderA, RigidBody *rbA, Collider *colliderB, RigidBody *rbB, bool recordConstraints, SweptProbe *probe) {
     if(!colliderA || !colliderB) return false;
 
     CollisionScene *scene = collisionSceneGetInstance();
@@ -1537,10 +1580,11 @@ namespace P64::Coll {
       if(!aReadsB && !bReadsA) return false;
       if(colliderA->isTrigger() && colliderB->isTrigger()) return false;
     }
+    if(probe && (colliderA->isTrigger() || colliderB->isTrigger())) return false; // a trigger never stops a sweep
 
     // Box-Box: analytical SAT with one-shot manifold generation (handles triggers and probes too)
     if(colliderA->shapeType() == ShapeType::Box && colliderB->shapeType() == ShapeType::Box) {
-      return collideDetectBoxBox(colliderA, rbA, colliderB, rbB, aReadsB, bReadsA, recordConstraints);
+      return collideDetectBoxBox(colliderA, rbA, colliderB, rbB, aReadsB, bReadsA, recordConstraints, probe);
     }
 
     // Try analytical closed-form tests first before falling back to GJK+EPA for general convex shapes.
@@ -1678,6 +1722,9 @@ namespace P64::Coll {
       if (!epaOk || result.penetration < FM_EPSILON)
         return false;
     }
+
+    // Swept (CCD) probe: only a contact the probed collider (A) was not already touching at the start of the step counts
+    if(probe && !isProbeHit(result.normal, result.penetration, *probe)) return false;
 
     // Wake sleeping rigidBodies that are involved in the collision
     if(aReadsB && rbA && rbA->isSleeping()) scene->wakeRigidBodyIsland(rbA);
