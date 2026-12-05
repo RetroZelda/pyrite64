@@ -41,7 +41,9 @@ namespace P64::Nav
     fm_vec3_t point{};       // on the polygon
     bool inside{false};      // pos is over it (seen from above)
   };
-  bool locate(const fm_vec3_t &pos, const fm_vec3_t &extents, Location &out);
+  // 'hint': where the same agent stood last time; when pos is still over that polygon the answer is that, without a
+  // search of the grid (stale hints, of a mesh that went away, are ignored).
+  bool locate(const fm_vec3_t &pos, const fm_vec3_t &extents, Location &out, const Location* hint = nullptr);
 
   // ── Nav Links (the Nav Link component calls these) ────────────────────────────────────────────────────────────
   // A Nav Link object owns the baked links whose source is its position (and of its kind): enabling it takes them

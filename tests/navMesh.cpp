@@ -9,6 +9,9 @@
 
 #include <cmath>
 #include <vector>
+#if defined(__GLIBC__)
+  #include <fenv.h>
+#endif
 
 #include "build/nav/navBake.h"
 #include "nav/navCore.h"
@@ -64,6 +67,20 @@ namespace
     }
   };
 
+  // The N64 traps a float overflow, a division by zero and an invalid operation (libdragon's FPU setup). The queries
+  // run under the same traps here, so such a slip crashes the test as it would crash the console; the bake does not
+  // (Recast runs on the host only).
+  void n64FloatTraps(bool on)
+  {
+#if defined(__GLIBC__)
+    feclearexcept(FE_ALL_EXCEPT);
+    if(on) feenableexcept(FE_OVERFLOW | FE_DIVBYZERO | FE_INVALID);
+    else fedisableexcept(FE_OVERFLOW | FE_DIVBYZERO | FE_INVALID);
+#else
+    (void)on;
+#endif
+  }
+
   struct Baked
   {
     Result result{};
@@ -73,13 +90,16 @@ namespace
 
     explicit Baked(const Input &in)
     {
+      n64FloatTraps(false);
       REQUIRE(Build::Nav::bake(in, result));
       blob = Build::Nav::toNative(result);
       PN::MeshView view{};
       REQUIRE(PN::parse(blob.data(), (uint32_t)blob.size(), view));
       scratch.resize(PN::MeshState::scratchBytes(view) + 2);
       mesh.init(view, scratch.data());
+      n64FloatTraps(true); // from here on the test queries the mesh
     }
+    ~Baked() { n64FloatTraps(false); }
 
     uint16_t polyAt(float x, float y, float z)
     {
@@ -217,6 +237,67 @@ TEST_CASE("nav: planners, budgets and partial paths")
   CHECK(cut.status == PN::PATH_PARTIAL);
   CHECK(cut.stepCount == 2);
   CHECK(two[0].poly == a.poly);
+}
+
+TEST_CASE("nav: a search over several calls answers as one call does, and says when no way reaches the goal")
+{
+  Level lv;
+  lv.floor(0, 0, 200, 40, 0);
+  for(int i = 0; i < 6; ++i) lv.box({25.0f + i * 25.0f, 0, (i % 2) ? 0.0f : 12.0f}, {32.0f + i * 25.0f, 20, (i % 2) ? 28.0f : 40.0f});
+  lv.floor(260, 0, 300, 40, 0); // an island nothing joins
+  Baked b{lv.in};
+  const PN::Vec3 from = v(5, 0, 20), to = v(195, 0, 20);
+  PN::SearchParams sp{};
+  sp.maxNodes = 512;
+  const PathOut whole = findPath(b, from, to, {}, sp);
+  REQUIRE(whole.res.status == PN::PATH_COMPLETE);
+  CHECK_FALSE(whole.res.unreachable);
+  CHECK(whole.res.expanded > 0);
+
+  // two polygons a call, with point queries in between (they have stamps of their own)
+  PN::NearestResult a{}, z{}, other{};
+  REQUIRE(PN::findNearestPoly(b.mesh, from, v(4, 6, 4), a));
+  REQUIRE(PN::findNearestPoly(b.mesh, to, v(4, 6, 4), z));
+  REQUIRE(PN::beginSearch(b.mesh, a.poly, a.point, z.poly, z.point, {}, sp));
+  CHECK(PN::searchActive());
+  CHECK(PN::searchMesh() == &b.mesh);
+  uint32_t calls = 0, expanded = 0;
+  while(!PN::searchDone() && calls < 1000) {
+    expanded += PN::continueSearch(2);
+    PN::findNearestPoly(b.mesh, v(100, 0, 20), v(30, 6, 30), other);
+    ++calls;
+  }
+  CHECK(calls > 1);
+  PN::PathStep steps[64];
+  const PN::SearchResult sliced = PN::finishSearch(steps, 64);
+  CHECK_FALSE(PN::searchActive());
+  CHECK(sliced.status == PN::PATH_COMPLETE);
+  CHECK(sliced.stepCount == whole.res.stepCount);
+  CHECK(sliced.expanded == expanded);
+  for(uint16_t i = 0; i < sliced.stepCount && i < 64; ++i) CHECK(steps[i].poly == whole.steps[i].poly);
+
+  // the island: the search runs out of polygons, so no way reaches it
+  const PathOut island = findPath(b, from, v(280, 0, 20), {}, sp);
+  CHECK(island.res.status == PN::PATH_PARTIAL);
+  CHECK(island.res.unreachable);
+  // out of nodes is not out of polygons: partial, but maybe reachable
+  sp.maxNodes = 6;
+  const PathOut budget = findPath(b, from, to, {}, sp);
+  CHECK(budget.res.status == PN::PATH_PARTIAL);
+  CHECK_FALSE(budget.res.unreachable);
+
+  // cancelled: nothing active, and a new search starts clean
+  REQUIRE(PN::beginSearch(b.mesh, a.poly, a.point, z.poly, z.point, {}, sp));
+  PN::cancelSearch();
+  CHECK_FALSE(PN::searchActive());
+  CHECK(PN::continueSearch(10) == 0);
+
+  // the polygon an agent stood on last time: the cheap test
+  PN::Vec3 on{};
+  CHECK(PN::pointOnPoly(b.mesh, a.poly, a.point, 1.0f, on));
+  CHECK(std::fabs(on.y - a.point.y) < 0.01f);
+  CHECK_FALSE(PN::pointOnPoly(b.mesh, a.poly, v(a.point.x, a.point.y + 5.0f, a.point.z), 1.0f, on));
+  CHECK_FALSE(PN::pointOnPoly(b.mesh, a.poly, to, 1.0f, on));
 }
 
 TEST_CASE("nav: stacked floors pick the polygon at the agent's height")

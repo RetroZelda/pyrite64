@@ -131,8 +131,18 @@ namespace P64::Nav
   uint32_t meshCount() { return s_count; }
   uint32_t epoch() { return s_epoch; }
 
-  bool locate(const fm_vec3_t &pos, const fm_vec3_t &extents, Location &out)
+  bool locate(const fm_vec3_t &pos, const fm_vec3_t &extents, Location &out, const Location* hint)
   {
+    if(hint && hint->mesh && hint->poly != NULL_IDX && isRegistered(hint->mesh)) {
+      Vec3 on{};
+      if(pointOnPoly(hint->mesh->state, hint->poly, toNav(pos), extents.y, on)) {
+        out.mesh = hint->mesh;
+        out.poly = hint->poly;
+        out.point = toFm(on);
+        out.inside = true;
+        return true;
+      }
+    }
     out = Location{};
     float best = 3.0e38f;
     for(Mesh* m = s_first; m; m = m->next) {

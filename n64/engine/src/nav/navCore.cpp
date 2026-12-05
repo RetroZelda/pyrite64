@@ -207,7 +207,7 @@ namespace P64::Nav
       for(uint32_t j = 0; j < p.vertCount; ++j) {
         if(p.neis[j] != b) continue;
         left = vertexPos(mesh, p.verts[j]);
-        right = vertexPos(mesh, p.verts[(j + 1) % p.vertCount]);
+        right = vertexPos(mesh, p.verts[j + 1 < p.vertCount ? j + 1 : 0]);
         return true;
       }
       return false;
@@ -275,8 +275,8 @@ namespace P64::Nav
   uint32_t MeshState::scratchBytes(const MeshView &view)
   {
     if(!view.hdr) return 0;
-    const uint32_t polys = view.hdr->polyCount, links = view.hdr->linkCount;
-    return links * 2u + polys * 2u + polys * 2u + polys + links;
+    const uint32_t verts = view.hdr->vertCount, polys = view.hdr->polyCount, links = view.hdr->linkCount;
+    return verts * (uint32_t)sizeof(Vec3) + polys * 6u * 4u + links * 2u + polys * 2u * 3u + polys + links;
   }
 
   void MeshState::init(const MeshView &v, void* scratch)
@@ -284,12 +284,42 @@ namespace P64::Nav
     view = v;
     offset = {0, 0, 0};
     stampValue = 0;
-    const uint32_t polys = v.hdr->polyCount, links = v.hdr->linkCount;
+    searchStampValue = 0;
+    const Header &h = *v.hdr;
+    const uint32_t vertCount = h.vertCount, polys = h.polyCount, links = h.linkCount;
     auto* mem = static_cast<uint8_t*>(scratch);
     memset(mem, 0, scratchBytes(v));
+    // the 4-byte arrays first, then the 2-byte, then the bytes
+    verts = reinterpret_cast<Vec3*>(mem);
+    mem += vertCount * sizeof(Vec3);
+    polyBox = reinterpret_cast<float*>(mem);
+    mem += polys * 6u * 4u;
+    for(uint32_t i = 0; i < vertCount; ++i) {
+      const uint16_t* q = v.verts + i * 3u;
+      verts[i] = {h.origin[0] + (float)q[0] * h.cellSize, h.origin[1] + (float)q[1] * h.cellHeight,
+                  h.origin[2] + (float)q[2] * h.cellSize};
+    }
+    for(uint32_t p = 0; p < polys; ++p) {
+      const Poly &poly = v.polys[p];
+      float* b = polyBox + p * 6u;
+      const uint32_t n = poly.vertCount <= MAX_POLY_VERTS ? poly.vertCount : MAX_POLY_VERTS;
+      if(n == 0) continue;
+      const Vec3 &f = verts[poly.verts[0]];
+      b[0] = b[3] = f.x;
+      b[1] = b[4] = f.y;
+      b[2] = b[5] = f.z;
+      for(uint32_t i = 1; i < n; ++i) {
+        const Vec3 &c = verts[poly.verts[i]];
+        b[0] = fminf(b[0], c.x); b[3] = fmaxf(b[3], c.x);
+        b[1] = fminf(b[1], c.y); b[4] = fmaxf(b[4], c.y);
+        b[2] = fminf(b[2], c.z); b[5] = fmaxf(b[5], c.z);
+      }
+    }
     linkOwner = reinterpret_cast<uint16_t*>(mem);
     mem += links * 2u;
     stamp = reinterpret_cast<uint16_t*>(mem);
+    mem += polys * 2u;
+    searchStamp = reinterpret_cast<uint16_t*>(mem);
     mem += polys * 2u;
     nodeOf = reinterpret_cast<uint16_t*>(mem);
     mem += polys * 2u;
@@ -310,18 +340,16 @@ namespace P64::Nav
     return stampValue;
   }
 
-  // ── geometry ───────────────────────────────────────────────────────────────────────────────────
-
-  Vec3 vertexPos(const MeshState &mesh, uint16_t vert)
+  uint16_t MeshState::nextSearchStamp()
   {
-    const Header &h = *mesh.view.hdr;
-    const uint16_t* v = mesh.view.verts + vert * 3u;
-    return {
-      h.origin[0] + (float)v[0] * h.cellSize + mesh.offset.x,
-      h.origin[1] + (float)v[1] * h.cellHeight + mesh.offset.y,
-      h.origin[2] + (float)v[2] * h.cellSize + mesh.offset.z,
-    };
+    if(++searchStampValue == 0) {
+      memset(searchStamp, 0, polyCount() * 2u);
+      searchStampValue = 1;
+    }
+    return searchStampValue;
   }
+
+  // ── geometry ───────────────────────────────────────────────────────────────────────────────────
 
   Vec3 linkStart(const MeshState &mesh, uint16_t link)
   {
@@ -357,17 +385,9 @@ namespace P64::Nav
 
   void polyBounds(const MeshState &mesh, uint16_t poly, Vec3 &bmin, Vec3 &bmax)
   {
-    Vec3 v[MAX_POLY_VERTS]{};
-    const uint32_t n = polyVerts(mesh, poly, v);
-    bmin = bmax = v[0];
-    for(uint32_t i = 1; i < n; ++i) {
-      bmin.x = fminf(bmin.x, v[i].x);
-      bmax.x = fmaxf(bmax.x, v[i].x);
-      bmin.y = fminf(bmin.y, v[i].y);
-      bmax.y = fmaxf(bmax.y, v[i].y);
-      bmin.z = fminf(bmin.z, v[i].z);
-      bmax.z = fmaxf(bmax.z, v[i].z);
-    }
+    const float* b = mesh.polyBox + poly * 6u;
+    bmin = {b[0] + mesh.offset.x, b[1] + mesh.offset.y, b[2] + mesh.offset.z};
+    bmax = {b[3] + mesh.offset.x, b[4] + mesh.offset.y, b[5] + mesh.offset.z};
   }
 
   void meshBounds(const MeshState &mesh, Vec3 &bmin, Vec3 &bmax)
@@ -377,15 +397,24 @@ namespace P64::Nav
     bmax = {h.boundsMax[0] + mesh.offset.x, h.boundsMax[1] + mesh.offset.y, h.boundsMax[2] + mesh.offset.z};
   }
 
+  namespace
+  {
+    // the height of the polygon with these vertices at (x, z), by its fan of triangles; false: outside them all
+    bool fanHeight(const Vec3* v, uint32_t n, float x, float z, float &outY)
+    {
+      const Vec3 p{x, 0.0f, z};
+      for(uint32_t i = 1; i + 1 < n; ++i) {
+        if(triHeight(p, v[0], v[i], v[i + 1], outY)) return true;
+      }
+      return false;
+    }
+  }
+
   bool polyHeight(const MeshState &mesh, uint16_t poly, float x, float z, float &outY)
   {
     Vec3 v[MAX_POLY_VERTS]{};
     const uint32_t n = polyVerts(mesh, poly, v);
-    const Vec3 p{x, 0.0f, z};
-    for(uint32_t i = 1; i + 1 < n; ++i) {
-      if(triHeight(p, v[0], v[i], v[i + 1], outY)) return true;
-    }
-    return false;
+    return fanHeight(v, n, x, z, outY);
   }
 
   Vec3 closestPointOnPoly(const MeshState &mesh, uint16_t poly, const Vec3 &pos, bool* inside)
@@ -394,7 +423,7 @@ namespace P64::Nav
     const uint32_t n = polyVerts(mesh, poly, v);
     if(pointInPoly2D(pos, v, n)) {
       float y = pos.y;
-      if(!polyHeight(mesh, poly, pos.x, pos.z, y)) {
+      if(!fanHeight(v, n, pos.x, pos.z, y)) {
         // on a fan diagonal's rounding: the average height
         y = 0.0f;
         for(uint32_t i = 0; i < n; ++i) y += v[i].y;
@@ -434,6 +463,7 @@ namespace P64::Nav
     if(z1 >= (int)h.gridH) z1 = h.gridH - 1;
 
     const uint16_t s = mesh.nextStamp();
+    const Vec3 local{pos.x - mesh.offset.x, pos.y - mesh.offset.y, pos.z - mesh.offset.z};
     float best = INF;
     for(int cz = z0; cz <= z1; ++cz) {
       for(int cx = x0; cx <= x1; ++cx) {
@@ -443,11 +473,11 @@ namespace P64::Nav
           if(mesh.stamp[p] == s) continue;
           mesh.stamp[p] = s;
 
-          Vec3 bmin, bmax;
-          polyBounds(mesh, p, bmin, bmax);
-          if(bmin.x > pos.x + extents.x || bmax.x < pos.x - extents.x) continue;
-          if(bmin.z > pos.z + extents.z || bmax.z < pos.z - extents.z) continue;
-          if(bmin.y > pos.y + extents.y || bmax.y < pos.y - extents.y) continue;
+          // its bounds against the query box, in the bake's space (no vertex touched for a polygon it misses)
+          const float* b = mesh.polyBox + p * 6u;
+          if(b[0] > local.x + extents.x || b[3] < local.x - extents.x) continue;
+          if(b[2] > local.z + extents.z || b[5] < local.z - extents.z) continue;
+          if(b[1] > local.y + extents.y || b[4] < local.y - extents.y) continue;
 
           bool inside = false;
           const Vec3 c = closestPointOnPoly(mesh, p, pos, &inside);
@@ -467,6 +497,22 @@ namespace P64::Nav
     return out.poly != NULL_IDX;
   }
 
+  bool pointOnPoly(const MeshState &mesh, uint16_t poly, const Vec3 &pos, float maxDy, Vec3 &out)
+  {
+    if(!mesh.view.hdr || poly >= mesh.polyCount()) return false;
+    const float* b = mesh.polyBox + poly * 6u;
+    const float lx = pos.x - mesh.offset.x, lz = pos.z - mesh.offset.z;
+    if(lx < b[0] || lx > b[3] || lz < b[2] || lz > b[5]) return false;
+    Vec3 v[MAX_POLY_VERTS]{};
+    const uint32_t n = polyVerts(mesh, poly, v);
+    if(!pointInPoly2D(pos, v, n)) return false;
+    float y = pos.y;
+    if(!fanHeight(v, n, pos.x, pos.z, y)) return false;
+    if(fabsf(y - pos.y) > maxDy) return false;
+    out = {pos.x, y, pos.z};
+    return true;
+  }
+
   // ── filters ────────────────────────────────────────────────────────────────────────────────────
 
   bool polyPassable(const MeshState &mesh, uint16_t poly, const Filter &filter)
@@ -481,7 +527,8 @@ namespace P64::Nav
     if((l.userMask & filter.userMask) == 0) return false;
     if((filter.linkKinds & (1u << l.kind)) == 0) return false;
     if(l.kind == (uint8_t)LinkKind::JumpDown && (l.start[1] - l.end[1]) > filter.maxDrop) return false;
-    if(l.kind == (uint8_t)LinkKind::JumpAcross) {
+    // (no limit is 1e30: squared it would overflow, and the N64 traps a float overflow)
+    if(l.kind == (uint8_t)LinkKind::JumpAcross && filter.maxJump < 1.0e15f) {
       const float dx = l.end[0] - l.start[0], dz = l.end[2] - l.start[2];
       if(dx * dx + dz * dz > filter.maxJump * filter.maxJump) return false;
     }
@@ -535,75 +582,62 @@ namespace P64::Nav
 
   // ── the search ─────────────────────────────────────────────────────────────────────────────────
 
-  SearchResult findPath(MeshState &mesh, uint16_t startPoly, const Vec3 &startPos, uint16_t endPoly, const Vec3 &endPos,
-                        const Filter &filter, const SearchParams &params, PathStep* steps, uint16_t maxSteps)
+  namespace
   {
-    SearchResult res{};
-    res.endPos = endPos;
-    const uint16_t polyCount = mesh.polyCount();
-    if(!mesh.view.hdr || startPoly >= polyCount || endPoly >= polyCount || !steps || maxSteps == 0) return res;
+    // the one search in progress (the nodes and the heap above are its)
+    struct Search
+    {
+      MeshState* mesh{nullptr};
+      Filter filter{};
+      SearchParams params{};
+      Vec3 endPos{0, 0, 0};
+      uint16_t startPoly{NULL_IDX};
+      uint16_t endPoly{NULL_IDX};
+      uint16_t stamp{0};
+      uint16_t used{0};
+      uint16_t bestNode{0};      // the node nearest the goal, for a partial path
+      uint16_t found{NULL_IDX};
+      uint16_t expanded{0};
+      uint32_t maxNodes{0};
+      uint32_t iterationsLeft{0};
+      float bestH{0.0f};
+      float hScale{1.0f};
+      bool refused{false};       // a polygon was left unopened for the node budget
+      bool done{false};
+      bool active{false};
+    };
+    Search s_search{};
 
-    if(startPoly == endPoly) {
-      steps[0] = {startPoly, NULL_IDX};
-      res.stepCount = 1;
-      res.nodesUsed = 1;
-      res.status = PATH_COMPLETE;
-      return res;
-    }
-
-    uint32_t maxNodes = params.maxNodes;
-    if(maxNodes > P64_NAV_MAX_NODES) maxNodes = P64_NAV_MAX_NODES;
-    if(maxNodes < 2) maxNodes = 2;
-
-    const float hScale = params.planner == Planner::AStar ? params.heuristicScale : 1.0f;
-    auto keyOf = [&](float cost, float h) {
-      switch(params.planner) {
+    float keyOf(float cost, float h)
+    {
+      switch(s_search.params.planner) {
         case Planner::Dijkstra: return cost;
         case Planner::Greedy:   return h;
-        default:                return cost + h * hScale;
+        default:                return cost + h * s_search.hScale;
       }
-    };
-
-    const uint16_t s = mesh.nextStamp();
-    s_heapSize = 0;
-    uint16_t used = 0;
-
-    Node &start = s_nodes[used];
-    start.pos = startPos;
-    start.cost = 0.0f;
-    const float startH = dist(startPos, endPos);
-    start.total = keyOf(0.0f, startH);
-    start.poly = startPoly;
-    start.parent = NULL_IDX;
-    start.link = NULL_IDX;
-    start.flags = NODE_OPEN;
-    mesh.stamp[startPoly] = s;
-    mesh.nodeOf[startPoly] = used;
-    heapPush(used);
-    ++used;
-
-    uint16_t bestNode = 0;     // the node nearest the goal, for a partial path
-    float bestH = startH;
-    uint16_t found = NULL_IDX;
+    }
 
     // Opens (or improves) the node of polygon 'poly', entered at 'pos' from node 'from' by 'link' at 'cost'.
-    auto relax = [&](uint16_t from, uint16_t poly, const Vec3 &pos, uint16_t link, float cost) {
-      if(poly == endPoly) cost += dist(pos, endPos);
+    void relax(uint16_t from, uint16_t poly, const Vec3 &pos, uint16_t link, float cost)
+    {
+      Search &q = s_search;
+      MeshState &mesh = *q.mesh;
+      if(poly == q.endPoly) cost += dist(pos, q.endPos);
       Node* node;
       uint16_t idx;
-      if(mesh.stamp[poly] != s) {
-        if(used >= maxNodes) return;
-        idx = used++;
+      if(mesh.searchStamp[poly] != q.stamp) {
+        if(q.used >= q.maxNodes) { q.refused = true; return; }
+        idx = q.used++;
         node = &s_nodes[idx];
         node->flags = 0;
-        mesh.stamp[poly] = s;
+        mesh.searchStamp[poly] = q.stamp;
         mesh.nodeOf[poly] = idx;
       } else {
         idx = mesh.nodeOf[poly];
         node = &s_nodes[idx];
         if(cost >= node->cost) return;
       }
-      const float h = poly == endPoly ? 0.0f : dist(pos, endPos);
+      const float h = poly == q.endPoly ? 0.0f : dist(pos, q.endPos);
       node->pos = pos;
       node->cost = cost;
       node->total = keyOf(cost, h);
@@ -616,20 +650,76 @@ namespace P64::Nav
         node->flags = NODE_OPEN;
         heapPush(idx);
       }
-      if(h < bestH) {
-        bestH = h;
-        bestNode = idx;
+      if(h < q.bestH) {
+        q.bestH = h;
+        q.bestNode = idx;
       }
-    };
+    }
+  }
 
-    // a node reopened over and over cannot hold the search: it stops after this many expansions
-    uint32_t iterationsLeft = maxNodes * 4u;
-    while(s_heapSize > 0 && iterationsLeft-- > 0) {
+  bool beginSearch(MeshState &mesh, uint16_t startPoly, const Vec3 &startPos, uint16_t endPoly, const Vec3 &endPos,
+                   const Filter &filter, const SearchParams &params)
+  {
+    s_search = Search{};
+    const uint16_t polyCount = mesh.polyCount();
+    if(!mesh.view.hdr || startPoly >= polyCount || endPoly >= polyCount) return false;
+
+    Search &q = s_search;
+    q.mesh = &mesh;
+    q.filter = filter;
+    q.params = params;
+    q.endPos = endPos;
+    q.startPoly = startPoly;
+    q.endPoly = endPoly;
+    q.maxNodes = params.maxNodes;
+    if(q.maxNodes > P64_NAV_MAX_NODES) q.maxNodes = P64_NAV_MAX_NODES;
+    if(q.maxNodes < 2) q.maxNodes = 2;
+    q.iterationsLeft = q.maxNodes * 4u; // a node reopened over and over cannot hold the search
+    q.hScale = params.planner == Planner::AStar ? params.heuristicScale : 1.0f;
+    q.stamp = mesh.nextSearchStamp();
+    q.active = true;
+    s_heapSize = 0;
+
+    Node &start = s_nodes[0];
+    start.pos = startPos;
+    start.cost = 0.0f;
+    q.bestH = dist(startPos, endPos);
+    start.total = keyOf(0.0f, q.bestH);
+    start.poly = startPoly;
+    start.parent = NULL_IDX;
+    start.link = NULL_IDX;
+    start.flags = NODE_OPEN;
+    mesh.searchStamp[startPoly] = q.stamp;
+    mesh.nodeOf[startPoly] = 0;
+    heapPush(0);
+    q.used = 1;
+    q.bestNode = 0;
+    if(startPoly == endPoly) {
+      q.found = 0;
+      q.done = true;
+    }
+    return true;
+  }
+
+  uint32_t continueSearch(uint32_t maxPolys)
+  {
+    Search &q = s_search;
+    if(!q.active || q.done) return 0;
+    MeshState &mesh = *q.mesh;
+    uint32_t count = 0;
+    while(count < maxPolys) {
+      if(s_heapSize == 0 || q.iterationsLeft == 0) {
+        q.done = true;
+        break;
+      }
+      --q.iterationsLeft;
+      ++count;
       const uint16_t ci = heapPop();
       Node &cur = s_nodes[ci];
       cur.flags = NODE_CLOSED;
-      if(cur.poly == endPoly) {
-        found = ci;
+      if(cur.poly == q.endPoly) {
+        q.found = ci;
+        q.done = true;
         break;
       }
 
@@ -638,30 +728,50 @@ namespace P64::Nav
       for(uint32_t j = 0; j < p.vertCount; ++j) {
         const uint16_t nb = p.neis[j];
         if(nb == NULL_IDX || nb == parentPoly) continue;
-        if(!polyPassable(mesh, nb, filter)) continue;
+        if(!polyPassable(mesh, nb, q.filter)) continue;
         const Vec3 a = vertexPos(mesh, p.verts[j]);
-        const Vec3 b = vertexPos(mesh, p.verts[(j + 1) % p.vertCount]);
+        const Vec3 b = vertexPos(mesh, p.verts[j + 1 < p.vertCount ? j + 1 : 0]);
         const Vec3 mid = lerp(a, b, 0.5f);
         relax(ci, nb, mid, NULL_IDX, cur.cost + dist(cur.pos, mid));
       }
       for(uint32_t l = mesh.view.linkFirst[cur.poly]; l < mesh.view.linkFirst[cur.poly + 1]; ++l) {
-        if(!linkPassable(mesh, (uint16_t)l, filter)) continue;
+        if(!linkPassable(mesh, (uint16_t)l, q.filter)) continue;
         const uint16_t nb = mesh.view.links[l].endPoly;
-        if(!polyPassable(mesh, nb, filter)) continue;
+        if(!polyPassable(mesh, nb, q.filter)) continue;
         const Vec3 ls = linkStart(mesh, (uint16_t)l);
         const Vec3 le = linkEnd(mesh, (uint16_t)l);
-        const float linkCost = dist(ls, le) * mesh.view.links[l].cost * filter.linkCostScale;
+        const float linkCost = dist(ls, le) * mesh.view.links[l].cost * q.filter.linkCostScale;
         relax(ci, nb, le, (uint16_t)l, cur.cost + dist(cur.pos, ls) + linkCost);
       }
     }
-    res.nodesUsed = used;
+    q.expanded = (uint16_t)(q.expanded + count > 0xFFFF ? 0xFFFF : q.expanded + count);
+    return count;
+  }
 
-    const uint16_t last = found != NULL_IDX ? found : bestNode;
+  bool searchActive() { return s_search.active; }
+  bool searchDone() { return s_search.active && s_search.done; }
+  const MeshState* searchMesh() { return s_search.active ? s_search.mesh : nullptr; }
+  void cancelSearch() { s_search = Search{}; s_heapSize = 0; }
+
+  SearchResult finishSearch(PathStep* steps, uint16_t maxSteps)
+  {
+    Search &q = s_search;
+    SearchResult res{};
+    res.endPos = q.endPos;
+    if(!q.active || !steps || maxSteps == 0) {
+      cancelSearch();
+      return res;
+    }
+    MeshState &mesh = *q.mesh;
+    res.nodesUsed = q.used;
+    res.expanded = q.expanded;
+
+    const uint16_t last = q.found != NULL_IDX ? q.found : q.bestNode;
     uint32_t length = 0;
     for(uint16_t n = last; n != NULL_IDX; n = s_nodes[n].parent) ++length;
 
     // keep the steps from the start: a path longer than the buffer is walked as far as it goes
-    uint32_t keep = length <= maxSteps ? length : maxSteps;
+    const uint32_t keep = length <= maxSteps ? length : maxSteps;
     uint16_t n = last;
     for(uint32_t skip = length; skip > keep; --skip) n = s_nodes[n].parent;
     for(uint32_t i = keep; i > 0; --i) {
@@ -670,10 +780,26 @@ namespace P64::Nav
     }
     res.stepCount = (uint16_t)keep;
 
-    const bool complete = found != NULL_IDX && keep == length;
+    const bool complete = q.found != NULL_IDX && keep == length;
     res.status = complete ? PATH_COMPLETE : PATH_PARTIAL;
-    res.endPos = complete ? endPos : closestPointOnPoly(mesh, steps[keep - 1].poly, endPos);
+    // ran out of polygons with none refused for the budget: nothing else reaches the goal
+    res.unreachable = q.found == NULL_IDX && s_heapSize == 0 && !q.refused;
+    res.endPos = complete ? q.endPos : closestPointOnPoly(mesh, steps[keep - 1].poly, q.endPos);
+    cancelSearch();
     return res;
+  }
+
+  SearchResult findPath(MeshState &mesh, uint16_t startPoly, const Vec3 &startPos, uint16_t endPoly, const Vec3 &endPos,
+                        const Filter &filter, const SearchParams &params, PathStep* steps, uint16_t maxSteps)
+  {
+    if(!steps || maxSteps == 0 || !beginSearch(mesh, startPoly, startPos, endPoly, endPos, filter, params)) {
+      cancelSearch();
+      SearchResult res{};
+      res.endPos = endPos;
+      return res;
+    }
+    while(!s_search.done) continueSearch(0xFFFFFFFFu);
+    return finishSearch(steps, maxSteps);
   }
 
   // ── the funnel ─────────────────────────────────────────────────────────────────────────────────

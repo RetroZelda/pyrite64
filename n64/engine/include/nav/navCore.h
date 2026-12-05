@@ -40,25 +40,36 @@ namespace P64::Nav
   {
     MeshView view{};
     Vec3 offset{0, 0, 0};      // added to every baked position
+    Vec3* verts{};             // per vertex: its baked position, decoded once at init (the format packs it in 16 bits)
+    float* polyBox{};          // per polygon: its baked bounds, min x y z then max x y z
     uint8_t* blocked{};        // per polygon: how many obstacles cover it (0: free)
     uint8_t* linkOpen{};       // per link: 1 open, 0 closed
     uint16_t* linkOwner{};     // per link: the Nav Link object that opens and closes it (0: none)
-    uint16_t* stamp{};         // per polygon: visit stamp of the current query
-    uint16_t* nodeOf{};        // per polygon: its node in the current search
+    uint16_t* stamp{};         // per polygon: visit stamp of the current point query
+    uint16_t* searchStamp{};   // per polygon: visit stamp of the search (its own, so a query between its calls is safe)
+    uint16_t* nodeOf{};        // per polygon: its node in the search
     uint16_t stampValue{0};
+    uint16_t searchStampValue{0};
 
     // Bytes of the per-polygon and per-link arrays above, for a mesh with this view.
     static uint32_t scratchBytes(const MeshView &view);
-    // Points the arrays into 'scratch' (scratchBytes() bytes, 2-byte aligned) and sets every link to its start state.
+    // Points the arrays into 'scratch' (scratchBytes() bytes, 4-byte aligned), decodes the vertices and the polygon
+    // bounds, and sets every link to its start state.
     void init(const MeshView &view, void* scratch);
-    // A fresh stamp for a query (clears the stamps when the counter wraps).
+    // A fresh stamp for a point query (clears the stamps when the counter wraps).
     uint16_t nextStamp();
+    // A fresh stamp for a search.
+    uint16_t nextSearchStamp();
 
     uint16_t polyCount() const { return view.hdr ? view.hdr->polyCount : 0; }
     uint16_t linkCount() const { return view.hdr ? view.hdr->linkCount : 0; }
   };
 
-  Vec3 vertexPos(const MeshState &mesh, uint16_t vert);           // world, offset applied
+  inline Vec3 vertexPos(const MeshState &mesh, uint16_t vert)     // world, offset applied
+  {
+    const Vec3 &v = mesh.verts[vert];
+    return {v.x + mesh.offset.x, v.y + mesh.offset.y, v.z + mesh.offset.z};
+  }
   Vec3 linkStart(const MeshState &mesh, uint16_t link);
   Vec3 linkEnd(const MeshState &mesh, uint16_t link);
   Vec3 linkSource(const MeshState &mesh, uint16_t link);
@@ -81,6 +92,9 @@ namespace P64::Nav
   // The polygon closest to 'pos' within 'extents' (half sizes of a box around it). Floors at the height of 'pos'
   // win over others: the distance is three-dimensional. false: no polygon in the box.
   bool findNearestPoly(MeshState &mesh, const Vec3 &pos, const Vec3 &extents, NearestResult &out);
+  // Is pos over polygon 'poly' (seen from above), with the polygon's height there within maxDy of pos.y? 'out' is
+  // that point. The cheap test of a polygon an agent stood on last time, before a findNearestPoly.
+  bool pointOnPoly(const MeshState &mesh, uint16_t poly, const Vec3 &pos, float maxDy, Vec3 &out);
 
   // Which links a search may take, and how blocked polygons count.
   struct Filter
@@ -136,15 +150,31 @@ namespace P64::Nav
   struct SearchResult
   {
     uint8_t status{PATH_FAILED};
+    bool unreachable{false};      // partial because the search ran out of polygons: no way reaches the goal (with
+                                  // this filter, the links and obstacles as they were); the path is the way closest
     uint16_t stepCount{0};
     uint16_t nodesUsed{0};
+    uint16_t expanded{0};         // polygons it expanded (the work it did)
     Vec3 endPos{0, 0, 0};         // the goal, or for a partial path the point of its last polygon closest to the goal
   };
 
   // Searches from startPos on startPoly to endPos on endPoly. Writes at most maxSteps steps, from the start; a path
-  // longer than that is cut and reported partial (walk it, then ask again from its end).
+  // longer than that is cut and reported partial (walk it, then ask again from its end). Ends a search in progress.
   SearchResult findPath(MeshState &mesh, uint16_t startPoly, const Vec3 &startPos, uint16_t endPoly, const Vec3 &endPos,
                         const Filter &filter, const SearchParams &params, PathStep* steps, uint16_t maxSteps);
+
+  // ── a search over several calls (a budget of polygons per tick) ─────────────────────────────────
+  // One search at a time: begin it, expand some polygons per call until it is done, then read its steps. Point queries
+  // and straight walks may run between the calls (the search has its own stamps). A mesh that changes in between (an
+  // obstacle, a link closed) is searched as it is at each call; one that goes away needs cancelSearch() first.
+  bool beginSearch(MeshState &mesh, uint16_t startPoly, const Vec3 &startPos, uint16_t endPoly, const Vec3 &endPos,
+                   const Filter &filter, const SearchParams &params); // false: invalid polygons (nothing begun)
+  uint32_t continueSearch(uint32_t maxPolys);  // expands at most maxPolys polygons, returns how many it did
+  bool searchActive();                          // begun, not finished or cancelled
+  bool searchDone();                            // goal reached, budget spent or nothing left: finishSearch() answers
+  const MeshState* searchMesh();                // the mesh of the active search
+  SearchResult finishSearch(PathStep* steps, uint16_t maxSteps); // the answer; ends the search
+  void cancelSearch();
 
   namespace CornerFlag
   {
