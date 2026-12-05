@@ -132,6 +132,19 @@ namespace Project::Component::CollBody
     return data;
   }
 
+  // Fork: navigation meshes. The values build() writes, for a Nav Mesh to bake the shape.
+  NavShape getNavShape(Object &obj, Entry &entry)
+  {
+    Data &data = *static_cast<Data*>(entry.data.get());
+    NavShape out{};
+    out.type = data.type.resolve(obj.propOverrides);
+    out.halfExtend = data.halfExtend.resolve(obj.propOverrides);
+    out.offset = data.offset.resolve(obj.propOverrides);
+    out.isTrigger = data.isTrigger.resolve(obj.propOverrides);
+    out.maskWrite = data.maskWrite.resolve(obj.propOverrides);
+    return out;
+  }
+
   void build(Object& obj, Entry &entry, Build::SceneCtx &ctx)
   {
     Data &data = *static_cast<Data*>(entry.data.get());

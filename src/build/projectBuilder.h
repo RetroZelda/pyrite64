@@ -73,4 +73,8 @@ namespace Build
   );
 
   Utils::BinaryFile buildCollision(const std::string &gltfPath, const std::unordered_set<std::string> &meshes = {});
+
+  // Fork: navigation meshes. The triangles of a collision mesh, as buildCollision() reads them (glTF meters).
+  bool loadCollisionTriangles(const std::string &gltfPath, const std::unordered_set<std::string> &meshes,
+                              std::vector<glm::vec3> &outVerts, std::vector<uint32_t> &outIndices, std::string &error);
 }

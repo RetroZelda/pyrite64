@@ -28,3 +28,6 @@ Components
   components/code
   components/nodeGraph
   components/spline
+  components/navMesh
+  components/navLink
+  components/navObstacle

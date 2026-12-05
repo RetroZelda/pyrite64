@@ -24,6 +24,7 @@
 #include "scene/components/particle.h"
 #include "scene/components/spline.h"
 #include "scene/components/eventLinks.h"
+#include "scene/components/navMesh.h"
 
 // some template magic to auto-detect if a function exists in a component
 #define HAS_FUNC_TPL(NAME_HAS, NAME_GET, FUNC) \
@@ -90,11 +91,16 @@ namespace P64
     SET_COMP(Particle),
     SET_COMP(Spline),
     SET_COMP(EventLinks), // Fork: event graph, added by the build to objects with event bindings
+    SET_COMP(NavMesh),    // Fork: navigation meshes
+    SET_COMP(NavLink),
+    SET_COMP(NavObstacle),
   };
 
   static_assert(P64::Comp::Surface::ID == 13 && P64::Comp::Particle::ID == 24, "update the empty designators above");
   static_assert(P64::Comp::Spline::ID < P64::COMP_TABLE_SIZE);
   static_assert(P64::Comp::EventLinks::ID == P64::Comp::Spline::ID + 1 && P64::Comp::EventLinks::ID < P64::COMP_TABLE_SIZE);
+  static_assert(P64::Comp::NavMesh::ID == P64::Comp::EventLinks::ID + 1 && P64::Comp::NavLink::ID == P64::Comp::NavMesh::ID + 1 &&
+                P64::Comp::NavObstacle::ID == P64::Comp::NavLink::ID + 1 && P64::Comp::NavObstacle::ID < P64::COMP_TABLE_SIZE);
 
   // Ids are stored in scene and prefab data, so two components must never share one
   constexpr uint32_t ALL_COMP_IDS[] {
@@ -102,6 +108,7 @@ namespace P64
     Comp::CollBody::ID, Comp::Audio2D::ID, Comp::Constraint::ID, Comp::Culling::ID,
     Comp::NodeGraph::ID, Comp::AnimModel::ID, Comp::RigidBody::ID, Comp::CharBody::ID,
     Comp::Surface::ID, Comp::Particle::ID, Comp::Spline::ID, Comp::EventLinks::ID,
+    Comp::NavMesh::ID, Comp::NavLink::ID, Comp::NavObstacle::ID,
   };
   static_assert([]{
     for(uint32_t i = 0; i < std::size(ALL_COMP_IDS); ++i) {

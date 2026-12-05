@@ -16,6 +16,7 @@
 #include "engine/include/scene/objectFlags.h"
 #include "eventBuilder.h"
 #include "../project/component/types/compSpline.h"
+#include "navMeshBuilder.h"
 
 namespace T3D
 {
@@ -160,7 +161,7 @@ uint32_t Build::writeObject(Build::SceneCtx &ctx, Project::Object &obj, bool sav
   // one on to an instance that has its own (an instance in a scene that was not loaded when it was
   // added to the prefab, or a hand-edited file): warn, older projects must keep building.
   const size_t prefabCompCount = srcObj != &obj ? srcObj->components.size() : 0;
-  for (int singleId : {11, Project::Component::Spline::ID}) // rigidbody, spline
+  for (int singleId : {11, Project::Component::Spline::ID, Project::Component::NavMesh::ID, Project::Component::NavLink::ID}) // rigidbody, spline, nav
   {
     size_t count = 0;
     size_t fromPrefab = 0;
@@ -187,6 +188,14 @@ uint32_t Build::writeObject(Build::SceneCtx &ctx, Project::Object &obj, bool sav
       return getPrio(a) < getPrio(b);
     }
   );
+
+  // Fork: navigation meshes. A Nav Mesh bakes the collision of this object and its subtree before its record is written.
+  for(auto *comp : compList) {
+    if(comp->id != Project::Component::NavMesh::ID) continue;
+    Build::NavMeshBuild::prepare(ctx, obj, *srcObj, *comp, isInstance, expanding, world,
+                                 WorldTransform{.pos = wpos, .rot = wrot, .scale = wscale}, compList);
+    break;
+  }
 
   // Fork: event graph. The object's bindings become an EventLinks record, written first so a
   // component can fire its outputs from init().

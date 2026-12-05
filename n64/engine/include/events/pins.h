@@ -57,6 +57,10 @@ namespace P64::Events::Pins
   inline constexpr uint8_t ANIM_EVENT_PIN_BASE = 0x80;
   inline constexpr uint8_t ANIM_EVENTS_MAX = 64; // per model
 
+  // Fork: navigation meshes. Nav Link (28): opens and closes the link it bakes (a door).
+  inline constexpr const char* NAV_LINK_IN[] = {"Open", "Close", "Toggle"};
+  enum class NavLinkIn : uint8_t { Open, Close, Toggle };
+
   // Camera (3)
   inline constexpr const char* CAMERA_IN[] = {"Activate"};
   enum class CameraIn : uint8_t { Activate };
@@ -84,6 +88,7 @@ namespace P64::Events::Pins
     {6,  {AUDIO_IN, 2},    {AUDIO_OUT, 1}},
     {10, {ANIM_IN, 2},     {ANIM_OUT, 1}},
     {24, {PARTICLE_IN, 2}, {nullptr, 0}},
+    {28, {NAV_LINK_IN, 3}, {nullptr, 0}},
   };
 
   inline constexpr List OBJECT_IN_LIST{OBJECT_IN, 6};

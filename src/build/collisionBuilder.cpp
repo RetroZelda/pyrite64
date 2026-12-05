@@ -217,4 +217,81 @@ namespace Build
     convert(gltfPath.c_str(), f, meshes);
     return f;
   }
+
+  // Fork: navigation meshes. The triangles convert() reads (the same nodes, node matrices and meshes), without the
+  // checks and the BVH a collision asset needs: degenerate triangles are only skipped.
+  bool loadCollisionTriangles(
+    const std::string &gltfPath,
+    const std::unordered_set<std::string> &meshes,
+    std::vector<glm::vec3> &outVerts,
+    std::vector<uint32_t> &outIndices,
+    std::string &error
+  )
+  {
+    outVerts.clear();
+    outIndices.clear();
+    cgltf_options options{};
+    cgltf_data* data = nullptr;
+    if(cgltf_parse_file(&options, gltfPath.c_str(), &data) != cgltf_result_success || !data) {
+      error = "cannot read " + gltfPath;
+      return false;
+    }
+    struct Free { cgltf_data* d; ~Free() { cgltf_free(d); } } freeData{data};
+    if(cgltf_validate(data) != cgltf_result_success || cgltf_load_buffers(&options, data, gltfPath.c_str()) != cgltf_result_success) {
+      error = "invalid glTF: " + gltfPath;
+      return false;
+    }
+
+    for(size_t i = 0; i < data->nodes_count; ++i)
+    {
+      auto node = &data->nodes[i];
+      if(!node->mesh || (node->name && std::string(node->name).starts_with("fast64_f3d_material_library"))) continue;
+      if(!meshes.empty() && (node->name == nullptr || meshes.find(node->name) == meshes.end())) continue;
+
+      auto nodeMat = parseNodeMatrix(node, {1.0f, 1.0f, 1.0f});
+      auto mesh = node->mesh;
+      for(size_t j = 0; j < mesh->primitives_count; j++)
+      {
+        auto prim = &mesh->primitives[j];
+        const size_t baseIndex = outVerts.size();
+        for(size_t k = 0; k < prim->attributes_count; k++)
+        {
+          auto attr = &prim->attributes[k];
+          if(attr->type != cgltf_attribute_type_position || attr->data->type != cgltf_type_vec3) continue;
+          auto acc = attr->data;
+          auto basePtr = ((uint8_t*)acc->buffer_view->buffer->data) + acc->buffer_view->offset + acc->offset;
+          const size_t stride = acc->stride ? acc->stride : Gltf::getDataSize(acc->component_type) * 3;
+          for(size_t l = 0; l < acc->count; l++) {
+            auto vert = nodeMat * Gltf::readAsVec3(basePtr + l * stride, attr->data->type, acc->component_type);
+            outVerts.push_back({vert[0], vert[1], vert[2]});
+          }
+        }
+        const size_t primVerts = outVerts.size() - baseIndex;
+        if(prim->indices != nullptr)
+        {
+          auto acc = prim->indices;
+          auto basePtr = ((uint8_t*)acc->buffer_view->buffer->data) + acc->buffer_view->offset + acc->offset;
+          auto elemSize = Gltf::getDataSize(acc->component_type);
+          const size_t triCount = acc->count / 3;
+          for(size_t t = 0; t < triCount; ++t) {
+            uint32_t idx[3];
+            bool ok = true;
+            for(int c = 0; c < 3; ++c) {
+              idx[c] = Gltf::readAsU32(basePtr + (t * 3 + c) * elemSize, acc->component_type);
+              if(idx[c] >= primVerts) ok = false;
+            }
+            if(!ok || idx[0] == idx[1] || idx[1] == idx[2] || idx[0] == idx[2]) continue;
+            for(int c = 0; c < 3; ++c) outIndices.push_back((uint32_t)(baseIndex + idx[c]));
+          }
+        }
+        else
+        {
+          for(size_t t = 0; t + 2 < primVerts; t += 3) {
+            for(int c = 0; c < 3; ++c) outIndices.push_back((uint32_t)(baseIndex + t + c));
+          }
+        }
+      }
+    }
+    return true;
+  }
 }

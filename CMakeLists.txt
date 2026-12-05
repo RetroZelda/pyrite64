@@ -335,6 +335,26 @@ add_executable(pyrite64 src/main.cpp
         src/project/component/types/compSpline.h
         src/project/component/types/compSpline.cpp
         src/project/component/types/compSurface.cpp
+        # Fork: navigation meshes
+        src/project/component/types/compNavMesh.cpp
+        src/project/component/types/compNavLink.cpp
+        src/project/component/types/compNavObstacle.cpp
+        src/build/navMeshBuilder.h
+        src/build/navMeshBuilder.cpp
+        src/build/nav/navBake.h
+        src/build/nav/navBake.cpp
+        n64/engine/src/nav/navCore.cpp
+        vendored/recastnavigation/Recast/Source/Recast.cpp
+        vendored/recastnavigation/Recast/Source/RecastAlloc.cpp
+        vendored/recastnavigation/Recast/Source/RecastArea.cpp
+        vendored/recastnavigation/Recast/Source/RecastAssert.cpp
+        vendored/recastnavigation/Recast/Source/RecastContour.cpp
+        vendored/recastnavigation/Recast/Source/RecastFilter.cpp
+        vendored/recastnavigation/Recast/Source/RecastLayers.cpp
+        vendored/recastnavigation/Recast/Source/RecastMesh.cpp
+        vendored/recastnavigation/Recast/Source/RecastMeshDetail.cpp
+        vendored/recastnavigation/Recast/Source/RecastRasterization.cpp
+        vendored/recastnavigation/Recast/Source/RecastRegion.cpp
         src/editor/pages/parts/nodeEditor.cpp
         src/project/component/shared/materialInstance.cpp
         src/project/component/shared/meshFilter.cpp
@@ -420,6 +440,7 @@ target_include_directories(pyrite64 PRIVATE
     vendored/libdragon
     vendored/SDL_shadercross/include
     vendored/quickjs-ng
+    vendored/recastnavigation/Recast/Include
     src/n64
     n64
 )
@@ -441,6 +462,20 @@ if(PYRITE64_BUILD_TESTS)
         tests/dialog.cpp
         tests/lists.cpp
         tests/meshBvhRay.cpp
+        tests/navMesh.cpp
+        src/build/nav/navBake.cpp
+        n64/engine/src/nav/navCore.cpp
+        vendored/recastnavigation/Recast/Source/Recast.cpp
+        vendored/recastnavigation/Recast/Source/RecastAlloc.cpp
+        vendored/recastnavigation/Recast/Source/RecastArea.cpp
+        vendored/recastnavigation/Recast/Source/RecastAssert.cpp
+        vendored/recastnavigation/Recast/Source/RecastContour.cpp
+        vendored/recastnavigation/Recast/Source/RecastFilter.cpp
+        vendored/recastnavigation/Recast/Source/RecastLayers.cpp
+        vendored/recastnavigation/Recast/Source/RecastMesh.cpp
+        vendored/recastnavigation/Recast/Source/RecastMeshDetail.cpp
+        vendored/recastnavigation/Recast/Source/RecastRasterization.cpp
+        vendored/recastnavigation/Recast/Source/RecastRegion.cpp
         src/utils/codeParser.cpp
         src/utils/logger.cpp
         src/project/events/eventBindings.cpp
@@ -459,7 +494,8 @@ if(PYRITE64_BUILD_TESTS)
     )
     # n64/engine: the event bus core is engine code written to also compile on the host
     target_include_directories(pyrite64_tests PRIVATE src vendored/doctest vendored/glm vendored/SHA256/include
-        vendored/tiny3d/tools/gltf_importer/src/lib n64/engine/include n64/engine/src)
+        vendored/tiny3d/tools/gltf_importer/src/lib n64/engine/include n64/engine/src
+        n64 vendored/recastnavigation/Recast/Include)
     add_test(NAME pyrite64_tests COMMAND pyrite64_tests)
 endif()
 

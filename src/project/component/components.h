@@ -25,7 +25,7 @@ struct SDL_GPUCommandBuffer;
 struct SDL_GPUGraphicsPipeline;
 struct SDL_GPURenderPass;
 
-namespace Project { class Object; class Scene; struct SceneConf; struct LayerConf; }
+namespace Project { class Object; class Scene; class Project; struct SceneConf; struct LayerConf; }
 namespace Renderer { struct UniformN64Material; }
 
 namespace Project::Component
@@ -129,8 +129,63 @@ namespace Project::Component
   MAKE_COMP(Particle)
   MAKE_COMP(Spline)
   MAKE_COMP(Surface)
+  MAKE_COMP(NavMesh)     // Fork: navigation meshes
+  MAKE_COMP(NavLink)
+  MAKE_COMP(NavObstacle)
 
   namespace Particle { constexpr int ID = 24; } // == TABLE index == P64::Comp::Particle::ID
+  namespace NavMesh { constexpr int ID = 27; }     // == P64::Comp::NavMesh::ID
+  namespace NavLink { constexpr int ID = 28; }     // == P64::Comp::NavLink::ID
+  namespace NavObstacle { constexpr int ID = 29; } // == P64::Comp::NavObstacle::ID
+
+  // Fork: navigation meshes. What a Nav Mesh bakes of the components below it (call with the component's props in
+  // scope, as Build::writeObject has them while it builds the component).
+  namespace CollMesh
+  {
+    struct NavSource
+    {
+      std::string gltfPath{};
+      std::vector<std::string> meshNames{}; // empty: every mesh of the file
+      uint32_t maskWrite{0};
+      bool valid{false};
+    };
+    NavSource getNavSource(Project &project, Object &obj, Entry &entry);
+  }
+  namespace CollBody
+  {
+    struct NavShape
+    {
+      int32_t type{0};           // the editor's list: 0 Box, 1 Sphere, 2 Cylinder, 3 Capsule, 4 Cone, 5 Pyramid
+      glm::vec3 halfExtend{0.0f};
+      glm::vec3 offset{0.0f};
+      bool isTrigger{false};
+      uint32_t maskWrite{0};
+    };
+    NavShape getNavShape(Object &obj, Entry &entry);
+  }
+  namespace NavLink
+  {
+    struct Settings
+    {
+      int32_t kind{0};           // P64::Nav::LinkKind
+      bool endAuto{false};       // End: Child (false) or Auto (the top of the wall it faces, climbs only)
+      bool bothWays{false};
+      bool startsOpen{true};
+      uint32_t userMask{0xFF};
+      float cost{1.0f};
+      float maxHeight{120.0f};
+    };
+    Settings getSettings(Object &obj, Entry &entry);
+  }
+  namespace NavObstacle
+  {
+    struct Settings
+    {
+      glm::vec3 halfExtend{5.0f};
+      glm::vec3 offset{0.0f};
+    };
+    Settings getSettings(Object &obj, Entry &entry);
+  }
 
   /**
    * Model matrix mapping a model's quantized vertex units to world meters.
@@ -426,11 +481,55 @@ namespace Project::Component
       .funcBuild = Spline::build,
       .funcGetAABB = Spline::getAABB
     },
+    // 26: Event Links, added by the build to objects with event bindings, never placed by hand
+    CompInfo{ .id = 26, .icon = "", .name = "(reserved)", .reserved = true },
+    // Fork: navigation meshes
+    CompInfo{
+      .id = 27,
+      .icon = ICON_MDI_MAP_MARKER_PATH " ",
+      .name = "Nav Mesh",
+      .docSlug = "/manual/editor/components/navMesh",
+      .funcInit = NavMesh::init,
+      .funcDraw = NavMesh::draw,
+      .funcDrawPost3D = NavMesh::draw3D,
+      .funcSerialize = NavMesh::serialize,
+      .funcDeserialize = NavMesh::deserialize,
+      .funcBuild = NavMesh::build,
+      .funcGetAABB = nullptr
+    },
+    CompInfo{
+      .id = 28,
+      .icon = ICON_MDI_ARROW_TOP_RIGHT_BOLD_OUTLINE " ",
+      .name = "Nav Link",
+      .docSlug = "/manual/editor/components/navLink",
+      .funcInit = NavLink::init,
+      .funcDraw = NavLink::draw,
+      .funcDrawPost3D = NavLink::draw3D,
+      .funcSerialize = NavLink::serialize,
+      .funcDeserialize = NavLink::deserialize,
+      .funcBuild = NavLink::build,
+      .funcGetAABB = nullptr
+    },
+    CompInfo{
+      .id = 29,
+      .icon = ICON_MDI_CANCEL " ",
+      .name = "Nav Obstacle",
+      .docSlug = "/manual/editor/components/navObstacle",
+      .funcInit = NavObstacle::init,
+      .funcDraw = NavObstacle::draw,
+      .funcDrawPost3D = NavObstacle::draw3D,
+      .funcSerialize = NavObstacle::serialize,
+      .funcDeserialize = NavObstacle::deserialize,
+      .funcBuild = NavObstacle::build,
+      .funcGetAABB = nullptr
+    },
   };
 
   // TABLE is indexed by Entry::id everywhere (and ids are saved in scenes / match the engine)
   static_assert([]{ for(size_t i = 0; i < TABLE.size(); ++i) if(TABLE[i].id != (int)i) return false; return true; }(), "Component TABLE must be ordered by id");
   static_assert(TABLE[Particle::ID].funcInit == &Particle::init, "Particle::ID must match its TABLE entry");
+  static_assert(TABLE[NavMesh::ID].funcInit == &NavMesh::init && TABLE[NavLink::ID].funcInit == &NavLink::init &&
+                TABLE[NavObstacle::ID].funcInit == &NavObstacle::init, "the Nav ids must match their TABLE entries");
 
   // Whether `id` names a real component: in range and not a reserved placeholder.
   constexpr bool isUsableId(int id) {

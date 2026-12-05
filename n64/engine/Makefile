@@ -37,6 +37,7 @@ src += $(wildcard src/libdragon/*.cpp)
 src += $(wildcard src/events/*.cpp) # Fork: event bus
 src += $(wildcard src/text/*.cpp) # Fork: localization
 src += $(wildcard src/dialog/*.cpp) # Fork: dialog trees
+src += $(wildcard src/nav/*.cpp) # Fork: navigation meshes
 
 # HDR / Bloom ucode
 extraObj = $(BUILD_DIR)/renderer/hdr/rsp_hdr.o

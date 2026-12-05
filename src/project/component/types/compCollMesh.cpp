@@ -265,4 +265,22 @@ namespace Project::Component::CollMesh
     return static_cast<const Data*>(entry.data.get())->modelUUID.value;
   }
 
+  // Fork: navigation meshes. The same model and meshes build() turns into the collision asset.
+  NavSource getNavSource(Project &project, Object &obj, Entry &entry)
+  {
+    NavSource out{};
+    Data &data = *static_cast<Data*>(entry.data.get());
+    auto t3dm = project.getAssets().getEntryByUUID(data.modelUUID.resolve(obj.propOverrides));
+    if(!t3dm) return out;
+    auto meshes = data.filter.filterT3DM(t3dm->model.t3dm.modelsNoMat, obj, false);
+    if(meshes.empty()) {
+      for(uint32_t i = 0; i < t3dm->model.t3dm.modelsNoMat.size(); ++i) meshes.push_back(i);
+    }
+    for(auto idx : meshes) out.meshNames.push_back(t3dm->model.t3dm.modelsNoMat[idx].name);
+    out.gltfPath = t3dm->path;
+    out.maskWrite = data.maskWrite.resolve(obj.propOverrides);
+    out.valid = !out.meshNames.empty();
+    return out;
+  }
+
 }

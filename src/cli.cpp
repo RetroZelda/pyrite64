@@ -6,6 +6,7 @@
 #include "cli.h"
 #include "argparse/argparse.hpp"
 #include "build/projectBuilder.h"
+#include "build/navMeshBuilder.h"
 #include "context.h"
 #include "project/project.h"
 #include "project/scene/migration.h"
@@ -369,7 +370,7 @@ CLI::Result CLI::run(int argc, char** argv)
   prog.add_argument("--cmd")
     .help("Command to run")
     .choices("build", "clean", "migrate", "to-prefab", "unpack", "graph", "wire", "unwire", "events", "rename-event",
-             "loc-refresh", "loc-unused", "loc-prune", "loc-export", "loc-import");
+             "loc-refresh", "loc-unused", "loc-prune", "loc-export", "loc-import", "navmesh");
 
   // Fork: arguments of to-prefab and unpack
   prog.add_argument("--scene")
@@ -512,6 +513,12 @@ CLI::Result CLI::run(int argc, char** argv)
   else if (cmd == "loc-refresh" || cmd == "loc-unused" || cmd == "loc-prune" || cmd == "loc-export" || cmd == "loc-import")
   {
     res = runLocCommand(cmd, prog["--yes"] == true);
+  }
+  else if (cmd == "navmesh")
+  {
+    // Fork: navigation meshes. Bakes every prefab's Nav Mesh (or --prefab's), prints what it made, and with --dir writes
+    // a top view of each (SVG) there.
+    res = Build::NavMeshBuild::runCommand(argProgPath, prog.get<std::string>("--prefab"), prog.get<std::string>("--dir"));
   }
   else if (cmd == "clean")
   {

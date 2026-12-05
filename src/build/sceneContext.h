@@ -75,6 +75,16 @@ namespace Build
     // fields marked [[P64::List("name")]] in scenes, prefabs and dialog trees are built from them.
     std::vector<Project::Lists::List> lists{};
 
+    // Fork: navigation meshes. The asset Build::NavMeshBuild::prepare() made for the Nav Mesh being written, which the
+    // component's build() writes. 'entry' is the component it belongs to.
+    struct NavMeshPending
+    {
+      const void* entry{nullptr};
+      uint32_t assetIdx{0xFFFF};
+      float ownerPos[3]{0.0f, 0.0f, 0.0f}; // the position written for the owner: the frame the mesh is baked in
+    };
+    NavMeshPending navMeshPending{};
+
     void addAsset(const Project::AssetManagerEntry &entry);
   };
 }

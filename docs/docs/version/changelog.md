@@ -2,6 +2,17 @@
 
 ## Unreleased (Full-Frontal fork)
 
+### Navigation meshes
+* **Nav Mesh** component (27): bakes the walkable ground of its object and subtree (every Collision-Mesh and solid Collider on its Layers, placed as the build places them) into a navigation mesh asset at build time, with Recast (`vendored/recastnavigation`, zlib licence, the Recast library only). Settings for the agent's size, step and slope, the voxel size, regions, edges, drop links and Bake Bounds. The asset is named by a hash of its input, so an unchanged level is not baked again; a line per mesh in the build log
+* **Bake** and **Show** in its inspector: the baked mesh and its links drawn in every viewport, with the counts, sizes and warnings
+* **Nav Link** component (28): a climb, drop, jump, door or custom link from its object to its first child, or for a climb (End = Auto) to the top of the wall it faces, found on the geometry when the mesh bakes; Both Ways, Starts Open, Users, Cost; input pins Open, Close, Toggle
+* **Nav Obstacle** component (29): a box that blocks the mesh's polygons under it while its object is enabled; its object's own collision is left out of the bake
+* Drop links found by the baker: a one-way Jump Down link where a ledge drops onto walkable ground, up to Drop Link Height
+* `nav/navCore.h`: the nearest polygon, a straight walk over the mesh, the path search (A*, Dijkstra, greedy best-first) with a node budget and partial results, the corners of a path (the funnel), obstacles; engine code that also compiles on the host (`tests/navMesh.cpp`)
+* `nav/navMesh.h`: the registry of loaded meshes (`locate`), the links' owners and open state, the obstacles, and `debugDraw`
+* Command line: `--cmd navmesh [--prefab <name>] [--dir <folder>]` bakes every prefab's Nav Mesh without building and writes a top view of each as SVG
+* `Build::loadCollisionTriangles()`: the triangles of a collision mesh as the collision asset builder reads them
+
 ### Event graph
 * Named events on an engine event bus (`"scene::Door.Opened"_event`), delivered in the same frame, with global, scene, prefab, object and UI scopes, numbered parent scopes for nested prefabs (`prefab_1::`), and events the engine fires (scene load, controllers, paks, reset)
 * Script pins (`P64_EVENTS_IN/OUT`, `P64_GLOBAL_EVENTS_IN/OUT` for global script systems), `send()` to an input by name, pins on objects and engine components, collider enter/exit
