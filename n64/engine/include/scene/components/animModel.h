@@ -42,6 +42,7 @@ namespace P64::Comp
       uint32_t layerRef{0};
       uint8_t flags{0};
       uint8_t mainWasPlaying{0}; // Fork: event graph, for the MainFinished output
+      rspq_block_t *tintBlock{}; // Fork: the model's geometry alone, for tintColor (recorded when first needed)
 
       // Attaches the animation to the skeleton and resets it to frame 0, done on selection
       // (keyframes stream from ROM, so unselected animations hold no file handles).
@@ -50,6 +51,10 @@ namespace P64::Comp
       // Fork: the skeletons and the streamed animations of the current model (and their teardown)
       void createAnims();
       void destroyAnims();
+
+      // Fork: tintColor's pass (the geometry in that colour, over the model or instead of it), its block's teardown
+      void drawTint();
+      void freeTintBlock();
 
     public:
       // 'flags' bits. Fork: FLAG_NO_BLEND comes from the editor ('Blend Skeletons' off): only the main
@@ -73,6 +78,14 @@ namespace P64::Comp
       uint8_t staggerLast{0};   // low 8 bits of globalFrameCounter at last update
 
       float blendFactor{0.5f};
+
+      /**
+       * Fork: a colour over the whole model, set by game code. Alpha 255 draws the model in that one colour
+       * instead of its materials (a hit flash), a lower alpha blends the colour over it (a glow, a wind-up),
+       * 0 is off (the default). It works whatever the model's materials set, as their prim colour does not.
+       */
+      color_t tintColor{0, 0, 0, 0};
+
       Renderer::MaterialInstance material{};
 
       void setMainAnim(int16_t idx);

@@ -135,8 +135,47 @@ namespace P64::Comp
     animAttached = nullptr;
   }
 
+  // Fork: tintColor (animModel.h). Its block draws each object's geometry with that object's t3d draw flags (its culling)
+  // and no material, under a flat prim-colour combiner set by drawTint: in place of the model's own block at alpha 255,
+  // over it at a lower alpha (blended, the decal depth mode so it lies on the same surfaces without z-fighting).
+  void AnimModel::drawTint() {
+    if(!tintBlock) {
+      rspq_block_begin();
+      auto boneSeg = (const T3DMat4FP*)t3d_segment_placeholder(T3D_SEGMENT_SKELETON);
+      auto it = t3d_model_iter_create(model, T3D_CHUNK_TYPE_OBJECT);
+      while(t3d_model_iter_next(&it)) {
+        auto *mat = (P64::Renderer::Material*)it.object->material;
+        const uint32_t drawFlags = mat ? mat->t3dDrawFlags : (T3D_FLAG_DEPTH | T3D_FLAG_CULL_BACK);
+        t3d_state_set_drawflags(static_cast<T3DDrawFlags>(drawFlags));
+        t3d_model_draw_object(it.object, boneSeg);
+      }
+      tintBlock = rspq_block_end();
+    }
+
+    const bool solid = tintColor.a == 255;
+    rdpq_mode_push();
+    rdpq_mode_begin();
+      rdpq_mode_combiner(RDPQ_COMBINER_FLAT);
+      rdpq_mode_blender(solid ? 0 : RDPQ_BLENDER_MULTIPLY);
+      rdpq_mode_zbuf(true, solid);
+      rdpq_mode_zmode(solid ? ZMODE_STANDARD : ZMODE_DECAL);
+      rdpq_mode_alphacompare(0);
+    rdpq_mode_end();
+    rdpq_set_prim_color(tintColor);
+    rspq_block_run(tintBlock);
+    rdpq_mode_pop();
+  }
+
+  // the block may still be queued for the RSP: freed once the RDP is past it
+  void AnimModel::freeTintBlock() {
+    if(!tintBlock) return;
+    rdpq_call_deferred((void (*)(void*))rspq_block_free, tintBlock);
+    tintBlock = nullptr;
+  }
+
   void AnimModel::swapModel(uint16_t newAssetIdx) {
     destroyAnims();
+    freeTintBlock(); // it drew the old model's geometry
 
     if(model)AssetManager::release(assetIdx);
     assetIdx = newAssetIdx;
@@ -178,6 +217,7 @@ namespace P64::Comp
     auto *initData = (InitData*)initData_;
     if (initData == nullptr) {
       data->destroyAnims();
+      data->freeTintBlock();
 
       AssetManager::release(data->assetIdx);
       data->~AnimModel();
@@ -364,7 +404,9 @@ namespace P64::Comp
 
     t3d_skeleton_use(&data->skelMain);
     t3d_matrix_set(mat, true);
-    rspq_block_run(data->model->userBlock);
+    // Fork: tintColor: the model in one colour (alpha 255), or that colour blended over it
+    if(data->tintColor.a != 255) rspq_block_run(data->model->userBlock);
+    if(data->tintColor.a != 0) data->drawTint();
 
     data->material.end();
     if(data->layerRef)DrawLayer::useDefault();

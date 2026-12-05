@@ -72,6 +72,9 @@
 * The physics clock now runs on in the fixed-step part of `Scene::update` (no change while running)
 * `n64/tests/test_pause`: ten checks in the emulator (`run.sh`), and the RDP's time on a console
 
+### Model tint (Kentucky Castle's combat feel plan, the hit flash)
+* `Comp::AnimModel::tintColor`: a colour over the whole model, set by game code. Alpha 255 draws the model in that one colour instead of its materials (a hit flash), a lower alpha blends it over the model (a glow), 0 is off. It works whatever the model's materials set (their prim colour overrides the material instance's, and their combiners may not read it), because the engine draws a block of the model's geometry alone, recorded the first time a tint is used and freed with the component or a `swapModel()`
+
 ### CPU overlay
 * The component and script **Update** rows include `fixedUpdate` time (it was not measured, so a script's physics-step work, such as AI probes and steering, did not show)
 

@@ -52,6 +52,21 @@ P64::Comp::AnimModel::fireEvent(obj, anim, P64::Events::PinName{P64::Events::pin
 `fireEvent()` returns false when nothing can hear it (the object has no bindings, or the model does
 not list the name). After `swapModel()` the pins follow the model shown.
 
+## Tint
+
+Game code can lay a colour over the whole model with `tintColor` (a `color_t`, off by default):
+
+```cpp
+anim->tintColor = {255, 255, 255, 255}; // the model in one colour, for a frame or two: a hit flash
+anim->tintColor = {255, 140, 40, 110};  // that colour blended over the model: a glow
+anim->tintColor = {0, 0, 0, 0};         // off
+```
+
+At alpha 255 the model's geometry is drawn in that colour instead of its materials; at a lower alpha it is
+drawn over the model, blended, on the same surfaces. Unlike the material instance's prim colour it works
+whatever the model's materials set. The first tint records a block of the model's geometry (freed with the
+component).
+
 ## See also
 
 - {doc}`Material Instance <../materials/instance>`: the embedded material sub-UI.
