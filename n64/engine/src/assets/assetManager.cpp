@@ -8,6 +8,7 @@
 #include <libdragon.h>
 
 #include "assets/assetTypes.h"
+#include "text/fontStyles.h"
 #include "lib/logger.h"
 #include "scene/components/model.h"
 
@@ -87,7 +88,7 @@ namespace
     [AssetType::UNKNOWN]     = {(LoadFunc)assetLoad,      (FreeFunc)free          },
     [AssetType::IMAGE]       = {(LoadFunc)sprite_load,    (FreeFunc)sprite_free   },
     [AssetType::AUDIO]       = {(LoadFunc)wav64Load,      (FreeFunc)wav64_close   },
-    [AssetType::FONT]        = {(LoadFunc)rdpq_font_load, (FreeFunc)rdpq_font_free},
+    [AssetType::FONT]        = {(LoadFunc)P64::FontStyles::load, (FreeFunc)rdpq_font_free}, // Fork: any style id fits
     [AssetType::MODEL_3D]    = {(LoadFunc)t3d_model_load, (FreeFunc)t3d_model_free},
     [AssetType::CODE_OBJ]    = {nullptr,                  nullptr                 },
     [AssetType::CODE_GLOBAL] = {nullptr,                  nullptr                 },

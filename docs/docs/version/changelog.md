@@ -64,6 +64,7 @@
 * The Speakers window: name, language, colour, fonts, portraits, voice blips and talk clip per speaker
 * `Conditions::evaluateScript()` answers a condition script on any object; `Loc::voiceClip()` finds a voice clip by key and language; `AssetManager::findByPath()`
 * Tests 16 "Localized text" and 17 "Dialog tree data" in `n64/tests/test_events`, and unit tests for tables, tags, plurals, CSV and trees
+* Fix: every font the engine loads (the localization fonts, a font asset) is given style 1 first (`text/fontStyles.h`), so a style of 16 or more set on it later grows its style table. libdragon's `rdpq_font_style()` grows a font that has only its builtin style to 16 styles whatever the id, then writes that id: a game giving a colored font (the button icons, which get no palette styles) a style from 16 up wrote past the table and broke whatever lay after it
 
 ### Single-skeleton animated models (docs/todo/companions)
 * Model (Animated) has a **Blend Skeletons** option, on by default. Off, the engine allocates only the main skeleton instead of one copy per clip (for a 27-clip, 54-bone character about 140 KB less per instance), the model cannot blend, and `setBlendAnim()` with a clip (or the PlayBlend pin) is ignored with one warning. `AnimModel::canBlend()` tells which it is; `getSkelAnim()` is null then

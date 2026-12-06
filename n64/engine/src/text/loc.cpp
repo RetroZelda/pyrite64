@@ -5,6 +5,7 @@
 // Fork: localization (docs/todo/dialog/PLAN.md, sections 4.8 and 5).
 #include "text/loc.h"
 #include "text/locTable.h"
+#include "text/fontStyles.h"
 
 #include <libdragon.h>
 #include <cmath>
@@ -97,7 +98,7 @@ namespace
       const FontFile &file = project->fonts[i];
       const bool needed = file.set == want[0] || file.set == want[1] || file.set == want[2];
       if(needed && !loadedFonts[i]) {
-        rdpq_font_t* font = rdpq_font_load(file.path);
+        rdpq_font_t* font = P64::FontStyles::load(file.path); // Fork: any style id fits, a colored font's too
         if(!font) {
           P64::Log::error("Loc: cannot load the font %s", file.path);
           continue;
