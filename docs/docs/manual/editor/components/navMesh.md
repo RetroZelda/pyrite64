@@ -17,7 +17,7 @@ open, so the mesh does not wall them in. A Nav Obstacle blocks the ground under 
 
 | Option | Description |
 |--------|-------------|
-| **Agent Radius** | Walls stay this far from the mesh's edges. Use the radius of the largest body that walks it. |
+| **Agent Radius** | Walls stay this far from the mesh's edges. Use the radius of the largest body that walks it, plus a margin: an agent whose body is as wide as the radius rubs wall corners where its path turns (Kentucky Castle bakes 6 for bodies of 5). A doorway narrower than twice the radius is left out. |
 | **Agent Height** | Less room than this under a ceiling is not walkable. |
 | **Agent Climb** | A step up or down this high is walked; a higher one is a ledge (and may get a drop link). |
 | **Max Slope** | The steepest walkable ground, in degrees. |
@@ -49,9 +49,15 @@ end found no ground) are listed under it. The build bakes again, so the preview 
 
 - The component loads the asset and registers the mesh while its object is enabled (`nav/navMesh.h`: `P64::Nav::locate`
   finds the mesh and polygon under a point).
-- The queries are in `nav/navCore.h`: the nearest polygon, a straight walk over the mesh (`raycast`), the path search
-  (`findPath`: A*, Dijkstra or greedy best-first, with a node budget and partial results), the corners of a path
-  (`straightPath`, the funnel), and the obstacles.
+- The queries are in `nav/navCore.h`: the nearest polygon (`findNearestPoly`, and `pointOnPoly` to test the polygon an
+  agent stood on last time; `locate` takes it as a hint), a straight walk over the mesh (`raycast`), the path search
+  (`findPath`: A*, Dijkstra or greedy best-first, with a node budget and partial results that say when the goal is
+  unreachable; or `beginSearch` / `continueSearch` / `finishSearch` to spread one search over several calls within a
+  budget of polygons), the corners of a path (`straightPath`, the funnel), and the obstacles.
+- Costs on the N64 (measured in ares): a search about 12 µs a polygon it expands, a nearest polygon 70 µs (one
+  polygon test with a good hint), a straight walk 36 µs, a funnel 90 µs.
 - The mesh moves with its object (a level spawned elsewhere) but never turns or scales with it.
 - `P64::Nav::debugDraw` queues debug lines for the polygons and links near a point (drawn while the debug overlay is open).
-- A mesh is about 28 bytes a polygon plus its vertices, links and a grid; the N64 allocates about 5 bytes a polygon more.
+- A mesh is about 28 bytes a polygon plus its vertices, links and a grid. The N64 allocates about as much again: the
+  vertices decoded to floats and each polygon's bounds (for the speed of the queries), and the per-polygon state of the
+  search and the obstacles. The build log line gives both numbers.

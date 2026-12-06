@@ -4,8 +4,8 @@ A box agents do not walk through while its object is enabled: a cut into a baked
 for things that open, close or move (a gate, a door, a push block, a crate at rest).
 
 Its object's own collision is not baked into the mesh: the obstacle stands in for it, and the way opens again when the
-object is disabled or moves away. The polygons whose bounds overlap the box are blocked; the mesh itself is not
-re-cut, so a polygon partly under the box is blocked whole.
+object is disabled or moves away. The polygons under the box are blocked (the polygon itself is tested against the
+box, not only its bounds); the mesh itself is not re-cut, so a polygon partly under the box is blocked whole.
 
 ## Options
 
