@@ -72,6 +72,25 @@ namespace P64::Nav
       return c;
     }
 
+    // Does the convex polygon v[n] overlap the rectangle [x0, x1] x [z0, z1], seen from above? The separating axes
+    // left after the bounds test: the polygon's edge normals.
+    bool polyOverlapsRect2D(const Vec3* v, uint32_t n, float x0, float z0, float x1, float z1)
+    {
+      for(uint32_t i = 0, j = n - 1; i < n; j = i++) {
+        const float nx = v[j].z - v[i].z, nz = v[i].x - v[j].x;
+        float pmin = INF, pmax = -INF;
+        for(uint32_t k = 0; k < n; ++k) {
+          const float d = v[k].x * nx + v[k].z * nz;
+          pmin = d < pmin ? d : pmin;
+          pmax = d > pmax ? d : pmax;
+        }
+        const float c0 = x0 * nx + z0 * nz, c1 = x1 * nx + z0 * nz, c2 = x0 * nx + z1 * nz, c3 = x1 * nx + z1 * nz;
+        const float rmin = fminf(fminf(c0, c1), fminf(c2, c3)), rmax = fmaxf(fmaxf(c0, c1), fmaxf(c2, c3));
+        if(rmax < pmin || rmin > pmax) return false;
+      }
+      return true;
+    }
+
     // height of the triangle (a, b, c) at p seen from above; false: p is outside it
     bool triHeight(const Vec3 &p, const Vec3 &a, const Vec3 &b, const Vec3 &c, float &h)
     {
@@ -929,6 +948,10 @@ namespace P64::Nav
           if(pmin.x > bmax.x || pmax.x < bmin.x || pmin.z > bmax.z || pmax.z < bmin.z) continue;
           // the obstacle stands on the polygon or within an agent's height above it
           if(bmin.y > pmax.y + h.agentHeight || bmax.y < pmin.y - h.agentClimb) continue;
+          // the polygon itself, not only its bounds, under the box (a long slanted polygon's bounds reach far past it)
+          Vec3 v[MAX_POLY_VERTS]{};
+          const uint32_t n = polyVerts(mesh, p, v);
+          if(!polyOverlapsRect2D(v, n, bmin.x, bmin.z, bmax.x, bmax.z)) continue;
           int count = (int)mesh.blocked[p] + delta;
           if(count < 0) count = 0;
           else if(count > 255) count = 255;

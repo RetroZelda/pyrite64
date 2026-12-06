@@ -434,6 +434,23 @@ TEST_CASE("nav: an obstacle blocks a corridor until it is removed")
   CHECK(findPath(b, from, to).res.status == PN::PATH_COMPLETE);
 }
 
+TEST_CASE("nav: an obstacle beside a slanted polygon leaves it open")
+{
+  // a corridor 20 wide running at 45 degrees: its polygons' bounds cover the ground beside it
+  Level lv;
+  lv.in.settings.maxEdgeLen = 0.0f; // no limit: the corridor is one or two long polygons
+  lv.quad({7.07f, 0, -7.07f}, {-7.07f, 0, 7.07f}, {92.93f, 0, 107.07f}, {107.07f, 0, 92.93f});
+  Baked b{lv.in};
+  CHECK(b.result.stats.polyCount <= 4);
+  const PN::Vec3 from = v(15, 0, 15), to = v(85, 0, 85);
+  REQUIRE(findPath(b, from, to).res.status == PN::PATH_COMPLETE);
+  // beside the corridor (17 from its middle line), inside its polygons' bounds: nothing blocked
+  CHECK(PN::applyObstacle(b.mesh, v(60.5f, 0, 36.5f), v(63.5f, 10, 39.5f), +1) == 0);
+  CHECK(findPath(b, from, to).res.status == PN::PATH_COMPLETE);
+  // across it: its polygon is blocked (the corridor test checks what that does to a path)
+  CHECK(PN::applyObstacle(b.mesh, v(45, 0, 45), v(55, 10, 55), +1) > 0);
+}
+
 TEST_CASE("nav: a moved mesh answers at its new place")
 {
   Level lv;
