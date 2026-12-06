@@ -788,6 +788,32 @@ namespace P64::Coll {
   }
 
 
+  /// @brief A sphere against a triangle with both in world space (a sphere against a scaled mesh's triangle: see
+  /// collideDetectObjectToTriangle). The result is in world space.
+  /// @param fallbackNormal the triangle's world normal, for a centre on the triangle itself
+  static bool worldSphereTriangle(
+      const fm_vec3_t &center, float radius,
+      const fm_vec3_t &v0, const fm_vec3_t &v1, const fm_vec3_t &v2,
+      const fm_vec3_t &fallbackNormal,
+      EpaResult &result)
+  {
+    const fm_vec3_t closest = closestPointOnTriangle(center, v0, v1, v2);
+    const fm_vec3_t diff = center - closest;
+    const float distSq = fm_vec3_len2(&diff);
+    if(distSq >= radius * radius) return false;
+
+    const float dist = sqrtf(distSq);
+    const fm_vec3_t normal = dist > FM_EPSILON ? diff * (1.0f / dist) : fallbackNormal;
+    const float penetration = radius - dist;
+    if(penetration < FM_EPSILON) return false;
+
+    result.normal = normal;
+    result.penetration = penetration;
+    result.contactA = center - normal * radius;          // the sphere's deepest point
+    result.contactB = result.contactA + normal * penetration; // the triangle's point nearest the centre
+    return true;
+  }
+
   // Area-based contact point reduction
 
 
@@ -1431,9 +1457,21 @@ namespace P64::Coll {
       const fm_vec3_t v2 = tri.localVertex(2);
 
       EpaResult sphereResult;
+      bool touching;
+      if(mesh.hasScale()) {
+        // A scaled mesh turns the sphere into an ellipsoid in mesh space, where the triangle's point nearest its centre
+        // is not the point nearest the ellipsoid: against an unevenly scaled mesh (a box stretched into a step) an edge
+        // touched a sphere well clear of it, with a normal flattened toward the stretched axis, and the contact's
+        // friction held the sphere in the air there. In world space a sphere is a sphere.
+        touching = worldSphereTriangle(colliderProxyMeshSpace->collider->worldCenter(), sphere.radius,
+                                       mesh.toWorldSpace(v0), mesh.toWorldSpace(v1), mesh.toWorldSpace(v2),
+                                       mesh.localNormalToWorld(tri.normal), sphereResult);
+      } else {
+        touching = analyticalSphereTriangle(*colliderProxyMeshSpace, sphere, v0, v1, v2, tri.normal, sphereResult);
+        if(touching) mesh.localResultToWorld(sphereResult);
+      }
 
-      if(analyticalSphereTriangle(*colliderProxyMeshSpace, sphere, v0, v1, v2, tri.normal, sphereResult)) {
-        mesh.localResultToWorld(sphereResult);
+      if(touching) {
         if(probe && !isProbeHit(sphereResult.normal, sphereResult.penetration, *probe)) return false;
 
         if(recordConstraints) {
