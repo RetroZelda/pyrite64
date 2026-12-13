@@ -23,6 +23,9 @@ namespace
   constexpr int TARGET_FRAMEBUFFER = 0;
   constexpr int TARGET_SURFACE = 1;
 
+  // Fork: "Controlled" Virtual: the camera holds only its lens, for game code to show (runtime Comp::Camera::Lens)
+  constexpr int MODE_VIRTUAL = 2;
+
   constexpr int COMP_ID_SURFACE = 13;
 }
 
@@ -152,19 +155,21 @@ namespace Project::Component::Camera
       ImTable::add("Name", entry.name);
 
       ImTable::addObjProp<int32_t>("Controlled", data.mode, [](int32_t *val) -> bool {
-        const char* modes[] = {"Manually", "By Object"};
-        return ImGui::Combo("##mode", val, modes, 2);
+        const char* modes[] = {"Manually", "By Object", "Virtual"};
+        return ImGui::Combo("##mode", val, modes, 3);
       }, nullptr);
+      const bool isVirtual = data.mode.resolve(obj) == MODE_VIRTUAL;
 
       ImTable::addComboBox("Projection", data.projection.resolve(obj), {
         "Perspective", "Orthographic"
       });
 
-      ImTable::addComboBox("Target", data.targetMode.resolve(obj), {
+      // a virtual camera never renders by itself: no target
+      if(!isVirtual) ImTable::addComboBox("Target", data.targetMode.resolve(obj), {
         "Framebuffer", "Surface"
       });
 
-      if(data.targetMode.resolve(obj) == TARGET_SURFACE)
+      if(!isVirtual && data.targetMode.resolve(obj) == TARGET_SURFACE)
       {
         // objects that have a Surface component to render into,
         // with no selection the camera renders nothing at runtime

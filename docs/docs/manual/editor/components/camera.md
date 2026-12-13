@@ -11,7 +11,7 @@ Multiple cameras can be active at once (e.g. for split-screen).
 
 | Option | Description |
 |--------|-------------|
-| **Controlled** | How the camera transform is driven:<br>• **Manually**: you set the camera position/rotation yourself (e.g. from a script).<br>• **By Object**: the camera follows the object's transform. |
+| **Controlled** | How the camera transform is driven:<br>• **Manually**: you set the camera position/rotation yourself (e.g. from a script).<br>• **By Object**: the camera follows the object's transform.<br>• **Virtual**: the camera holds only its lens and never renders by itself, see [A camera that holds only its lens](#a-camera-that-holds-only-its-lens). |
 | **Projection** | How the scene is projected:<br>• **Perspective**: objects get smaller with distance, configured via **FOV**.<br>• **Orthographic**: no perspective distortion (e.g. for isometric or 2D games), configured via **Ortho Size**. |
 | **World Space Offset** | Camera position offset from the object along the world X/Y/Z axes, in meters. Unaffected by object rotation or scale. Applied initially in both control modes; **By Object** also reapplies it as the object moves. For example, `(0, 1.7, 0)` raises the camera by 1.7 meters. |
 | **Screen Space Offset** | The viewport's top-left offset on screen, in pixels. |
@@ -50,6 +50,26 @@ cam->camera.setTargetScreen();                // back to the framebuffer
 // passing nullptr (or an object without a Surface component) disables
 // rendering entirely, the same happens if the target object gets deleted
 cam->camera.setTargetSurface(nullptr);
+```
+
+## A camera that holds only its lens
+
+With **Controlled** set to **Virtual** the component is not one of the scene's cameras: it renders nothing and
+takes no memory for a render target (40 bytes instead of about a kilobyte). It keeps the lens it was given (**FOV**,
+**Aspect**, **Near**, **Far**, **Ortho Size**, **Projection**, **Sees Layers**, **World Space Offset**) for game
+code to read, and draws its frustum in the editor like any camera, which a viewport can look through.
+
+That suits a game with a camera system of its own: many cameras placed in a level (a cutscene's shots, a follow
+camera), one engine camera per screen area, and the game copies whichever camera should be seen into it every frame.
+A virtual camera ignores **Activate** and being enabled or disabled; the game decides when it is shown.
+
+```cpp
+auto* cam = obj.getComponent<P64::Comp::Camera>();
+if(cam->isVirtual()) {
+  const auto& lens = cam->lens;   // fov (radians), aspectRatio, near, far, ...
+  myRenderCamera.setPosRot(obj.pos + lens.worldOffset, obj.rot);
+  myRenderCamera.fov = lens.fov;
+}
 ```
 
 ## Switching the projection at runtime
