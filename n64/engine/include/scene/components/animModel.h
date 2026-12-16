@@ -64,7 +64,8 @@ namespace P64::Comp
       static constexpr uint8_t FLAG_NO_BLEND     = 1 << 1;
       static constexpr uint8_t FLAG_BLEND_WARNED = 1 << 2;
       // View culling (renderer/culling.h): the model was outside the view when last drawn, so update() advances its
-      // clip but does not rebuild its bone matrices; FLAG_SKEL_STALE marks them out of date until it is drawn or read
+      // clip but does not rebuild its bone matrices; FLAG_SKEL_STALE marks them out of date until it is drawn or read.
+      // A hidden object's model is treated the same way: it is never drawn, so never tested against the view
       static constexpr uint8_t FLAG_OUT_OF_VIEW  = 1 << 3;
       static constexpr uint8_t FLAG_SKEL_STALE   = 1 << 4;
 

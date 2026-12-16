@@ -319,8 +319,9 @@ namespace P64::Comp
       t3d_anim_update(&data->anims[data->animIdxMain], dt);
     }
 
-    // outside the view when last drawn: the clip runs on (events, timing), the bone matrices wait (getSkelMain)
-    if(P64_CULL_ANIMATED && (data->flags & FLAG_OUT_OF_VIEW)) {
+    // outside the view when last drawn, or hidden (then never drawn, so never tested against the view): the clip runs
+    // on (events, timing), the bone matrices wait (getSkelMain, or the draw once it is shown and in view)
+    if(P64_CULL_ANIMATED && ((data->flags & FLAG_OUT_OF_VIEW) || !obj.isVisible())) {
       data->flags |= FLAG_SKEL_STALE;
     } else {
       data->refreshSkeleton();
