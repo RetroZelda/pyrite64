@@ -25,7 +25,9 @@ namespace P64::Comp
       uint16_t assetIdx{0};
 
       T3DSkeleton skelMain{};
-      T3DSkeleton *skelAnim{};
+      // Fork: the skeleton the blended clip poses, without bones when 'Blend Skeletons' is off. One serves every clip, as
+      // only one is blended over the main clip at a time (setBlendAnim)
+      T3DSkeleton skelBlend{};
       T3DAnim *anims{};
       // Fork: which skeleton each clip is attached to (ATTACHED_*): attaching primes every channel from ROM,
       // which costs milliseconds, so a clip selected again on the same skeleton is only rewound
@@ -58,8 +60,8 @@ namespace P64::Comp
 
     public:
       // 'flags' bits. Fork: FLAG_NO_BLEND comes from the editor ('Blend Skeletons' off): only the main
-      // skeleton is allocated, not one clone per clip, so the model cannot blend and setBlendAnim(>= 0)
-      // is ignored (with one warning). The other bits are run-time state.
+      // skeleton is allocated, not the second one for the blended clip, so the model cannot blend and
+      // setBlendAnim(>= 0) is ignored (with one warning). The other bits are run-time state.
       static constexpr uint8_t FLAG_NOT_UPDATED  = 1 << 0; // skipped this frame by the stagger, not drawn
       static constexpr uint8_t FLAG_NO_BLEND     = 1 << 1;
       static constexpr uint8_t FLAG_BLEND_WARNED = 1 << 2;
@@ -142,11 +144,12 @@ namespace P64::Comp
         t3d_skeleton_update(&skelMain);
         flags &= ~FLAG_SKEL_STALE;
       }
-      // nullptr when the model has no blend skeletons ('Blend Skeletons' off)
+      // The blended clip's skeleton: the rest pose until a clip is blended, its matrices never built.
+      // nullptr when the model has none ('Blend Skeletons' off)
       const T3DSkeleton* getSkelAnim() const {
-        return skelAnim;
+        return canBlend() ? &skelBlend : nullptr;
       }
-      bool canBlend() const { return skelAnim != nullptr; }
+      bool canBlend() const { return skelBlend.bones != nullptr; }
       const T3DAnim* getAnims() const {
         return anims;
       }

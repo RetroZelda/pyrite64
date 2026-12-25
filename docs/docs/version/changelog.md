@@ -69,6 +69,7 @@
 ### Single-skeleton animated models (docs/todo/companions)
 * Model (Animated) has a **Blend Skeletons** option, on by default. Off, the engine allocates only the main skeleton instead of one copy per clip (for a 27-clip, 54-bone character about 140 KB less per instance), the model cannot blend, and `setBlendAnim()` with a clip (or the PlayBlend pin) is ignored with one warning. `AnimModel::canBlend()` tells which it is; `getSkelAnim()` is null then
 * The flags byte of the component's build data carries it (`AnimModel::FLAG_NO_BLEND`); the other bits are run-time state
+* With the option on, a model has one blend skeleton, no longer one for every clip: only one clip is blended over the main one at a time, a playing clip writes all its channels on every update, and `setBlendAnim()` puts the bones back to the rest pose when another clip is chosen. A character with 69 clips and 54 bones takes 345 KB less, and a clip more costs no skeleton. `getSkelAnim()` returns that one skeleton
 * Model (Animated) remembers which skeleton each clip is attached to. Selecting a clip that is already attached to that skeleton only rewinds it: `t3d_anim_attach` primes every channel with keyframes read from ROM, about 10 ms for a big clip on the N64, and every clip change used to pay it. Game code that calls `t3d_anim_attach` itself after `setMainAnim()` pays it twice, so it should not
 
 ### Project lists, debug menu scrolling, debug values kept by the game (Kentucky Castle's binder plan, E1 to E3)

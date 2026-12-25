@@ -53,7 +53,7 @@ namespace P64::Comp
 
   void AnimModel::setMainAnim(int16_t idx) {
     if (idx == animIdxMain) {
-      // still the main clip, but a blend request may have moved it onto a blend skeleton since
+      // still the main clip, but a blend request may have moved it onto the blend skeleton since
       if (idx >= 0 && animAttached && animAttached[idx] != ATTACHED_MAIN) activateAnim(idx, &skelMain);
       mainAnimDuration = idx >= 0 ? anims[idx].animRef->duration : 0.0f;
       return;
@@ -69,7 +69,7 @@ namespace P64::Comp
       blendAnimDuration = 0.0f;
       return;
     }
-    if (!skelAnim) {
+    if (!canBlend()) {
       // Fork: 'Blend Skeletons' is off for this model, so there is no skeleton to blend into
       if (!(flags & FLAG_BLEND_WARNED)) {
         flags |= FLAG_BLEND_WARNED;
@@ -80,7 +80,10 @@ namespace P64::Comp
     if (animIdxBlend != idx) {
       animIdxBlend = idx;
 
-      activateAnim(idx, &skelAnim[idx]); // blend attaches to its per-anim skeleton clone
+      // Fork: every clip blends through the one skeleton. A playing clip writes all its channels on every update, so what
+      // the last one left can only stay in bones this one does not move: they go back to the rest pose first
+      t3d_skeleton_reset(&skelBlend);
+      activateAnim(idx, &skelBlend);
 
       // Snap blend anim to the same normalized phase as main so they start in sync
       if (animIdxMain >= 0 && mainAnimDuration > 0.0f) {
@@ -93,13 +96,12 @@ namespace P64::Comp
   }
 
 
-  // Fork: one main skeleton for drawing, plus (unless 'Blend Skeletons' is off) one clone per clip for
-  // blending, and a streamed animation per clip.
+  // Fork: one main skeleton for drawing, plus (unless 'Blend Skeletons' is off) a second one for the
+  // blended clip, and a streamed animation per clip.
   void AnimModel::createAnims() {
     auto animCount = t3d_model_get_animation_count(model);
     skelMain = t3d_skeleton_create_buffered(model, 3); // @TODO: take from scene settings once added
-    skelAnim = (flags & FLAG_NO_BLEND) ? nullptr
-                                       : static_cast<T3DSkeleton*>(malloc(sizeof(T3DSkeleton) * animCount));
+    if(!(flags & FLAG_NO_BLEND))skelBlend = t3d_skeleton_clone(&skelMain, false);
     anims    = static_cast<T3DAnim*>(malloc(sizeof(T3DAnim) * animCount));
     animAttached = static_cast<uint8_t*>(calloc(animCount > 0 ? animCount : 1, 1)); // ATTACHED_NONE
     t3d_skeleton_update(&skelMain);
@@ -108,7 +110,6 @@ namespace P64::Comp
     auto it = t3d_model_iter_create(model, T3D_CHUNK_TYPE_ANIM);
     uint32_t i = 0;
     while(t3d_model_iter_next(&it)) {
-      if(skelAnim)skelAnim[i] = t3d_skeleton_clone(&skelMain, false);
       // @TOOD: add  create by-index to t3d API
       // Attached when selected (see activateAnim), so only the playing animations prime and
       // allocate their targets.
@@ -123,14 +124,12 @@ namespace P64::Comp
     uint32_t i = 0;
     while(t3d_model_iter_next(&it)) {
       t3d_anim_destroy(&anims[i]);
-      if(skelAnim)t3d_skeleton_destroy(&skelAnim[i]);
       ++i;
     }
     t3d_skeleton_destroy(&skelMain);
-    free(skelAnim);
+    t3d_skeleton_destroy(&skelBlend); // leaves it without bones, as it is when the model has none
     free(anims);
     free(animAttached);
-    skelAnim = nullptr;
     anims    = nullptr;
     animAttached = nullptr;
   }
@@ -309,7 +308,7 @@ namespace P64::Comp
         t3d_skeleton_blend(
           &data->skelMain,
           &data->skelMain,
-          &data->skelAnim[data->animIdxBlend],
+          &data->skelBlend,
           alpha
         );
       }
